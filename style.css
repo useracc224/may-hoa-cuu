@@ -1,0 +1,19 @@
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg,#24451f);font:600 16px/1.35 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:#fff}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas:focus-visible{box-shadow:inset 0 0 0 3px #fff}
+#ui{position:fixed;inset:auto 12px max(16px,3vh);display:flex;flex-direction:column;align-items:center;gap:12px;pointer-events:none}
+#hint{margin:0;padding:10px 18px;border-radius:22px;background:#10201acc;text-align:center;text-wrap:balance;max-width:34em;transition:opacity .6s}
+#hint.off{opacity:0}
+#bar{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;pointer-events:auto}
+#bar button,#bar summary{font:inherit;font-size:15px;color:#fff;background:#10201ab3;border:1px solid #ffffff40;border-radius:99px;min-height:44px;padding:0 16px;display:flex;align-items:center;cursor:pointer;list-style:none;box-sizing:border-box}
+#bar summary::-webkit-details-marker{display:none}
+#bar button:hover,#bar summary:hover{background:#10201ae6}
+#bar button[aria-pressed=true]{background:#fff;color:#17301f}
+#bar :focus-visible{outline:3px solid #fff;outline-offset:2px}
+#bar details{position:relative}
+#bar nav{position:absolute;bottom:52px;left:0;width:max-content;padding:6px;border-radius:20px;background:#10201af2;display:grid}
+#bar nav a{color:#fff;text-decoration:none;padding:11px 16px;border-radius:14px}
+#bar nav a:hover{background:#ffffff22}
+#bar nav a[aria-current]{background:#fff;color:#17301f}
+#count{position:fixed;inset:14vh 0 auto;text-align:center;font-size:clamp(88px,20vh,190px);line-height:1;font-variant-numeric:tabular-nums;pointer-events:none;opacity:0;transition:opacity .8s}
+#count.on{opacity:.9}

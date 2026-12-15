@@ -3,136 +3,44 @@
 <head>
 <meta charset="utf-8">
 <title>Mây hoá cừu</title>
-<meta name="claude:search" content="An interactive 3D meadow in the browser. You drag a tuft out of a fluffy cloud, pull it down over the grass and let go; it lands and turns into a sheep. Blue sky, soft hills, wind-blown grass, white daisies and shallow depth of field. A cloud-to-sheep gesture toy made with WebGL.">
+<meta name="claude:search" content="An interactive 3D meadow in the browser, with five sister scenes. Drag a tuft out of a fluffy cloud and drop it on the grass to make a sheep, on the hill for a goat, in the sky for a bird. Pull the sun down for night, shake the cloud for rain and flowers, or count sheep jumping a fence. WebGL toy.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-html,body{margin:0;height:100%;overflow:hidden;background:linear-gradient(#5f8ff0,#c5d5f8 49%,#24451f 50%,#3f6f2b)}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-canvas:focus-visible{box-shadow:inset 0 0 0 3px #fff}
-#hint{position:fixed;left:50%;bottom:max(28px,6vh);transform:translateX(-50%);width:max-content;max-width:calc(100% - 48px);margin:0;padding:11px 20px;border-radius:99px;background:#14301acc;color:#fff;font:600 16px/1.35 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;text-align:center;pointer-events:none;transition:opacity .6s}
-#hint.off{opacity:0}
-</style>
+<link rel="stylesheet" href="style.css">
+<style>:root{--bg:linear-gradient(#5f8ff0,#c5d5f8 49%,#24451f 50%,#3f6f2b)}</style>
 </head>
 <body>
-<canvas id="c" tabindex="0" role="button" aria-label="Đồng cỏ. Nhấn Enter hoặc phím cách để kéo một cụm mây xuống thành cừu."></canvas>
-<p id="hint" role="status">Kéo một cụm mây xuống đồng cỏ</p>
+<canvas id="c" tabindex="0" role="button" aria-label="Đồng cỏ. Nhấn Enter hoặc phím cách để kéo một cụm mây xuống thành con vật."></canvas>
+<div id="count" aria-hidden="true">0</div>
+<div id="ui"><p id="hint" role="status">Kéo một cụm mây xuống đồng cỏ</p><div id="bar"></div></div>
 <script type="module">
-const hint = document.getElementById('hint'), canvas = document.getElementById('c');
-const fail = m => { hint.textContent = m; hint.classList.remove('off'); };
-let THREE;
-try { THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js'); }
-catch { fail('Không tải được thư viện 3D. Kiểm tra mạng rồi tải lại trang.'); throw new Error('three.js failed to load'); }
-let renderer;
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); }
-catch { fail('Trình duyệt này không hỗ trợ WebGL 2.'); throw new Error('WebGL2 unavailable'); }
-renderer.autoClear = false;
-renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the final pass encodes sRGB itself
+import * as L from './lib.js';
+const { THREE, clamp, smooth, mix, rnd, col, rgb, TAN_V, calm, small, ball, merge, pool, PLACE } = L;
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const small = matchMedia('(max-width: 820px), (pointer: coarse)').matches;
-
-/* ---------- shared constants and maths ---------- */
-const CAM_Y = 1.9, TAN_V = Math.tan(20 * Math.PI / 180), FAR_D = 35, NEAR_D = 6.2, HOVER = 1.3;
-const CLOUD_D = 60, CLOUD_Y = 11.0, MAX_SHEEP = 36;
-const SUN = new THREE.Vector3(-.62, .62, .48).normalize();
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
-const mix = (a, b, t) => a + (b - a) * t;
-let seed = 7; const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-const col = h => { const c = new THREE.Color(h); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
-
+const CAM_Y = 1.9, FAR_D = 35, NEAR_D = 6.2, HILL_D = 19, HOVER = 1.3, CLOUD_D = 60, CLOUD_Y = 11, MAX = 36, LANE = 11;
 // Terrain height. Keep in step with H() in GLSL below.
 const H = (x, z) => {
   const d = -z, r = smooth(11, 37, d), over = Math.max(d - 37, 0);
   return 1.95 * r - .95 * Math.tanh(x / 9) * r + .16 * Math.sin(x * .35 + 1) * Math.sin(d * .27) + .06 * Math.sin(x * .9 + d * .6) - .035 * over * over;
 };
-
-const GLSL = `
-precision highp float; precision highp sampler3D;
-uniform float uT; uniform float uAspect; uniform sampler3D uN; uniform sampler2D uMask; uniform vec4 uRing;
-const vec3 SUN = vec3(${SUN.x.toFixed(4)},${SUN.y.toFixed(4)},${SUN.z.toFixed(4)});
-const float TANV = ${TAN_V.toFixed(5)};
+const rtBloom = L.target(256, 192), tod = { value: new THREE.Vector3() }; // dusk, night, storm
+const st = L.stage({
+  camY: CAM_Y, bloom: .5, thr: 1.15,
+  uniforms: { uTod: tod, uGrow: { value: rtBloom.texture } },
+  glsl: `uniform vec3 uTod; uniform sampler2D uGrow;
 float H(vec2 p){ float d=-p.y, r=smoothstep(11.,37.,d), o=max(d-37.,0.);
   return 1.95*r-.95*tanh(p.x/9.)*r+.16*sin(p.x*.35+1.)*sin(d*.27)+.06*sin(p.x*.9+d*.6)-.035*o*o; }
-vec2 maskUv(vec2 p){ return vec2(p.x/64.+.5, -p.y/44.); }
-vec2 wind(vec2 p){ float g=texture(uN,vec3(p*.022+vec2(-uT*.035,uT*.012),.3)).r;
-  return vec2(.10+.34*g+.035*sin(uT*2.3+p.x*1.7+p.y), .05*sin(uT*1.6+p.y*1.3)); }
-vec2 ring(vec2 p){ vec2 q=p-uRing.xy; float r=length(q)+.001, w=r-uRing.z*4.2;
-  return q/r*exp(-w*w*3.5)*uRing.w; }
-`;
+vec3 daylight(vec3 c){ c*=mix(vec3(1.),vec3(1.15,.72,.5),uTod.x*.85); c*=mix(vec3(1.),vec3(.17,.25,.46),uTod.y); return c*mix(1.,.62,uTod.z); }`,
+  post: 'gl_FragColor.rgb=daylight(gl_FragColor.rgb);',
+});
 
-/* ---------- tiling 3D noise: r = soft fbm, g = billowy worley ---------- */
-const noiseTex = (() => {
-  const S = 48, data = new Uint8Array(S ** 3 * 2), fr = new Float32Array(S ** 3), fg = new Float32Array(S ** 3);
-  const lattice = n => Float32Array.from({ length: n ** 3 }, rnd);
-  const value = [4, 8, 16].map(n => ({ n, v: lattice(n) }));
-  const cells = [5, 11].map(n => ({ n, v: Float32Array.from({ length: n ** 3 * 3 }, rnd) }));
-  const at = ({ n, v }, x, y, z) => {
-    x *= n; y *= n; z *= n;
-    const X = x | 0, Y = y | 0, Z = z | 0, s = t => t * t * (3 - 2 * t), a = s(x - X), b = s(y - Y), c = s(z - Z);
-    const g = (i, j, k) => v[((Z + k) % n * n + (Y + j) % n) * n + (X + i) % n];
-    return mix(mix(mix(g(0,0,0), g(1,0,0), a), mix(g(0,1,0), g(1,1,0), a), b), mix(mix(g(0,0,1), g(1,0,1), a), mix(g(0,1,1), g(1,1,1), a), b), c);
-  };
-  const worley = ({ n, v }, x, y, z) => {
-    x *= n; y *= n; z *= n; const X = x | 0, Y = y | 0, Z = z | 0; let m = 9;
-    for (let k = -1; k < 2; k++) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) {
-      const q = (((Z + k + n) % n * n + (Y + j + n) % n) * n + (X + i + n) % n) * 3;
-      const dx = X + i + v[q] - x, dy = Y + j + v[q + 1] - y, dz = Z + k + v[q + 2] - z;
-      m = Math.min(m, dx * dx + dy * dy + dz * dz);
-    }
-    return 1 - Math.sqrt(m);
-  };
-  let i = 0;
-  for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++, i++) {
-    const p = [x / S, y / S, z / S];
-    fr[i] = at(value[0], ...p) * .55 + at(value[1], ...p) * .3 + at(value[2], ...p) * .15;
-    fg[i] = worley(cells[0], ...p) * .65 + worley(cells[1], ...p) * .35;
-  }
-  [fr, fg].forEach((f, c) => {
-    let lo = 9, hi = -9; for (const v of f) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    f.forEach((v, k) => data[k * 2 + c] = (v - lo) / (hi - lo) * 255);
-  });
-  const t = new THREE.Data3DTexture(data, S, S, S);
-  t.format = THREE.RGFormat; t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true;
-  return t;
-})();
-
-/* ---------- render targets and shared uniforms ---------- */
-const half = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-const rtMask = new THREE.WebGLRenderTarget(512, 384, { ...half, depthBuffer: false });
-const rtCloud = new THREE.WebGLRenderTarget(4, 4, { ...half, depthBuffer: false });
-const rtScene = new THREE.WebGLRenderTarget(4, 4, { ...half, samples: 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) });
-const rtCoc = new THREE.WebGLRenderTarget(4, 4, { ...half, depthBuffer: false });
-const rtBlur = new THREE.WebGLRenderTarget(4, 4, { ...half, depthBuffer: false });
-const U = { uT: { value: 0 }, uAspect: { value: 1 }, uN: { value: noiseTex }, uMask: { value: rtMask.texture }, uRing: { value: new THREE.Vector4(0, 0, 0, 0) } };
-const mat = (vs, fs, uniforms = {}, opt = {}) => new THREE.ShaderMaterial({ uniforms: { ...U, ...uniforms }, vertexShader: GLSL + vs, fragmentShader: GLSL + fs, ...opt });
-
-const camera = new THREE.PerspectiveCamera(40, 1, .5, 900);
-camera.position.set(0, CAM_Y, 0);
-const scene = new THREE.Scene();
-const add = m => { m.frustumCulled = false; scene.add(m); return m; };
-
-/* ---------- fullscreen passes ---------- */
-const tri = new THREE.BufferGeometry();
-tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-const FS = `varying vec2 vUv; void main(){ vUv=position.xy*.5+.5; gl_Position=vec4(position.xy,1.,1.); }`;
-const pass = (fs, uniforms) => {
-  const s = new THREE.Scene(), m = new THREE.Mesh(tri, mat(FS, 'varying vec2 vUv;' + fs, uniforms, { depthTest: false, depthWrite: false }));
-  m.frustumCulled = false; s.add(m);
-  return target => { renderer.setRenderTarget(target); renderer.render(s, camera); };
-};
-
-/* ---------- cloud: raymarched metaballs, with a neck that stretches to the dragged tuft ---------- */
+/* ---------- cloud ---------- */
 const BLOBS = [
   [-3.9, 1.5, 0, 3.3], [-.9, .9, -.4, 3.0], [1.9, -.3, .4, 2.9], [4.6, .9, 0, 3.1], [7.4, -.7, .2, 2.5],
   [-7, -.2, .3, 2.6], [-10, -.9, 0, 2.1], [10.2, -1.5, 0, 1.9],
   [21, 2.2, 0, 1.6], [23.4, 2.5, 0, 1.9], [26, 2, 0, 1.4], [-22, 3.3, 0, 1.3], [-24.4, 3.6, 0, 1.7], [-27, 3.1, 0, 1.2]];
-const cu = {
-  uB: { value: BLOBS.map(b => new THREE.Vector4(...b)) }, uS: { value: 1 },
-  uA: { value: new THREE.Vector3() }, uP: { value: new THREE.Vector4() }, uDent: { value: new THREE.Vector4() },
-};
-const cloudPass = pass(`
+const rtCloud = L.target();
+const cu = { uB: { value: BLOBS.map(b => new THREE.Vector4(...b)) }, uS: { value: 1 }, uA: { value: new THREE.Vector3() }, uP: { value: new THREE.Vector4() }, uDent: { value: new THREE.Vector4() } };
+const cloudPass = st.pass(`
 uniform vec4 uB[${BLOBS.length}]; uniform float uS; uniform vec3 uA; uniform vec4 uP, uDent;
 float smin(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
 float sd(vec3 p){
@@ -161,296 +69,236 @@ void main(){
       float s=0.; for(int j=1;j<=4;j++){ vec3 l=p+SUN*float(j*j)*.22; s+=dens(l,sd(l))*float(2*j-1)*.22; }
       float lit=exp(-s*1.5);
       vec3 k=mix(${col('#979dc4')},${col('#ffffff')}*1.04,lit)+${col('#ffe9dc')}*.10*lit;
-      k*=mix(.86,1.,smoothstep(-3.,1.5,p.y));
+      k*=mix(.86,1.,smoothstep(-3.,1.5,p.y)); k=mix(k,k*k*vec3(.26,.29,.38),uTod.z);
       float o=1.-exp(-a*.34*3.1); c+=T*o*k; T*=1.-o;
     }
     t+=.34;
   }
+  c*=mix(vec3(1.),vec3(1.12,.66,.52),uTod.x*.85)*mix(vec3(1.),vec3(.13,.18,.34),uTod.y);
   gl_FragColor=vec4(c,1.-T);
 }`, cu);
+st.onResize.push(a => { cu.uS.value = cloudS = mix(1, 1.4, smooth(.6, 1.6, a)); rtCloud.setSize(Math.max(2, st.W * .45 | 0), Math.max(2, st.HH * .45 | 0)); });
+st.before.push(() => cloudPass(rtCloud));
 
-/* ---------- sky ---------- */
-const sky = add(new THREE.Mesh(tri, mat(FS, `varying vec2 vUv; uniform sampler2D uC;
+/* ---------- sky with sun, moon, stars ---------- */
+const orb = { value: new THREE.Vector4(-1, .72, 0, 1) }; // x (height units), y, 1 = moon, storm veil
+st.sky(`uniform sampler2D uC; uniform vec4 uOrb;
 void main(){
   float e=vUv.y*2.-1.; vec2 p=vec2((vUv.x*2.-1.)*uAspect,e);
-  vec3 c=mix(${col('#cfdcfa')},${col('#8db2f7')},smoothstep(.0,.42,e));
-  c=mix(c,${col('#5585ee')},smoothstep(.3,1.,e));
+  vec3 c=mix(${col('#cfdcfa')},${col('#8db2f7')},smoothstep(.0,.42,e)); c=mix(c,${col('#5585ee')},smoothstep(.3,1.,e));
+  vec3 du=mix(${col('#ffb066')},${col('#e8798a')},smoothstep(.0,.4,e)); du=mix(du,${col('#6a5fb0')},smoothstep(.25,1.,e));
+  vec3 ni=mix(${col('#2b4478')},${col('#101f4c')},smoothstep(.0,.5,e)); ni=mix(ni,${col('#070f2e')},smoothstep(.4,1.,e));
+  c=mix(c,du,uTod.x); c=mix(c,ni,uTod.y);
   float w=texture(uN,vec3(p.x*.22-uT*.0016,p.y*.95,.62)).r*.6+texture(uN,vec3(p.x*.6-uT*.003,p.y*2.1,.2)).r*.4;
-  c=mix(c,${col('#f3f5ff')},smoothstep(.46,.8,w)*.62*smoothstep(1.,.25,e));
+  c=mix(c,mix(${col('#f3f5ff')},c*1.5,max(uTod.x*.7,uTod.y)),smoothstep(.46,.8,w)*.62*smoothstep(1.,.25,e));
+  c+=stars(p)*uTod.y*smoothstep(.05,.4,e)*1.3;
+  float r=length(p-uOrb.xy), vis=uOrb.w;
+  vec3 sun=mix(vec3(1.5,1.4,1.15),vec3(1.8,.85,.35),uTod.x), moon=vec3(1.15,1.14,1.02)*(.72+.4*texture(uN,vec3((p-uOrb.xy)*2.6,.4)).r);
+  vec3 disc=mix(sun,moon,uOrb.z);
+  c+=disc*(exp(-r*9.)*.45+exp(-r*2.6)*mix(.16,.07,uOrb.z))*vis; c=mix(c,disc,smoothstep(.078,.070,r)*vis);
+  c*=mix(vec3(1.),vec3(.5,.53,.6),uTod.z);
   vec4 k=texture2D(uC,vUv); gl_FragColor=vec4(c*(1.-k.a)+k.rgb,1.);
-}`, { uC: { value: rtCloud.texture } }, { depthTest: false, depthWrite: false })));
-sky.renderOrder = -10;
+}`, { uC: { value: rtCloud.texture }, uOrb: orb });
 
-/* ---------- distant hills ---------- */
-const n2 = (x, y) => { const h = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); }, X = Math.floor(x), Y = Math.floor(y), s = t => t * t * (3 - 2 * t), a = s(x - X), b = s(y - Y); return mix(mix(h(X, Y), h(X + 1, Y), a), mix(h(X, Y + 1), h(X + 1, Y + 1), a), b); };
-const ridge = (x, y) => { let s = 0, a = .5; for (let i = 0; i < 5; i++) { s += a * (1 - Math.abs(n2(x, y) * 2 - 1)); x = x * 2.03 + 5; y = y * 2.03 + 9; a *= .5; } return s; };
-const hills = (d0, d1, top, rough, lo, hi) => {
-  const g = new THREE.PlaneGeometry(1, 1, 220, 36), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const v = p.getY(i) + .5, d = mix(d0, d1, v), x = p.getX(i) * d1 * 2.6;
-    const rise = Math.sin(Math.min(v * 1.25, 1) * Math.PI / 2);
-    p.setXYZ(i, x, -14 + (top(x / d1) * d1 + CAM_Y + 14) * rise + (ridge(x * 5 / d1 + 3, d * 5 / d1) - .55) * rough * rise, -d);
-  }
-  g.computeVertexNormals();
-  add(new THREE.Mesh(g, mat(`varying vec3 vN2,vP; void main(){ vN2=normal; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-    `varying vec3 vN2,vP; void main(){ float l=dot(normalize(vN2),SUN)*.5+.5; float n=texture(uN,vP*.021).g;
-     gl_FragColor=vec4(mix(${col(lo)},${col(hi)},clamp(smoothstep(.35,.95,l)*.8+(n-.5)*.5,0.,1.)),1.); }`, {}, { side: THREE.DoubleSide })));
-};
-hills(230, 330, u => .064 + .016 * Math.exp(-((u + .03) ** 2) * 60) + .014 * Math.sin(u * 7 + .4) + .007 * Math.sin(u * 19 + 1), 26, '#41568f', '#93adb0');
-hills(110, 165, u => .040 - .07 * u * Math.exp(-u * u * 4) + .006 * Math.sin(u * 13 + 2), 11, '#28356a', '#52699a');
+L.hills(st, 230, 330, u => .064 + .016 * Math.exp(-((u + .03) ** 2) * 60) + .014 * Math.sin(u * 7 + .4) + .007 * Math.sin(u * 19 + 1), 26, '#41568f', '#93adb0');
+L.hills(st, 110, 165, u => .040 - .07 * u * Math.exp(-u * u * 4) + .006 * Math.sin(u * 13 + 2), 11, '#28356a', '#52699a');
+L.ground(st, `void main(){ float m=texture2D(uMask,maskUv(vP.xz)).r; gl_FragColor=vec4(mix(${col('#16300f')},${col('#2c5a1c')},texture(uN,vec3(vP.xz*.3,.1)).r)*(1.-.6*min(m,1.)),1.); }`);
+L.grass(st);
 
-/* ---------- meadow: ground, grass, daisies (x is stored in screen space, so any aspect ratio is filled) ---------- */
-const ground = new THREE.PlaneGeometry(2, 1, 60, 90);
-add(new THREE.Mesh(ground, mat(`varying vec3 vP; void main(){ float d=mix(1.5,46.,uv.y*uv.y); vec3 p=vec3(position.x*(d*TANV*uAspect*1.15+1.),0.,-d); p.y=H(p.xz)-.02; vP=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-  `varying vec3 vP; void main(){ float m=texture2D(uMask,maskUv(vP.xz)).r; gl_FragColor=vec4(mix(${col('#16300f')},${col('#2c5a1c')},texture(uN,vec3(vP.xz*.3,.1)).r)*(1.-.6*min(m,1.)),1.); }`)));
-
-const scatter = (geo, count, d0, d1, pow, material) => {
-  const a = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) a.set([rnd() * 2 - 1, d0 * Math.pow(d1 / d0, Math.pow(rnd(), pow)), rnd(), rnd()], i * 4);
-  const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; g.setAttribute('position', geo.attributes.position);
-  g.setAttribute('a', new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = count; g.userData.count = count;
-  add(new THREE.Mesh(g, material)); return g;
-};
-const blade = seg => {
-  const p = [], ix = [];
-  for (let i = 0; i < seg; i++) { p.push(-1, i / seg, 0, 1, i / seg, 0); const k = i * 2; i < seg - 1 ? ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2) : ix.push(k, k + 1, k + 2); }
-  p.push(0, 1, 0); const g = new THREE.BufferGeometry(); g.setIndex(ix); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); return g;
-};
-const PLACE = `attribute vec4 a;
-vec3 place(out float press,out float shade,out float patch_){ float d=a.y; vec2 p=vec2(a.x*(d*TANV*uAspect*1.12+.8),-d);
-  vec2 m=texture2D(uMask,maskUv(p)).rg; shade=min(m.r,1.); press=min(m.g,1.);
-  patch_=texture(uN,vec3(p*.055,.45)).r*.65+texture(uN,vec3(p*.16,.8)).r*.35;
-  return vec3(p.x,H(p),p.y); }`;
-const grassMat = mat(`${PLACE} varying vec4 vC; varying float vK;
-void main(){
-  float press,shade,pt; vec3 b=place(press,shade,pt); float d=a.y,t=position.y;
-  float h=mix(.2,.44,a.z)*mix(.75,1.25,pt)*(1.-.5*press), ang=a.w*6.2832;
-  vec2 side=vec2(cos(ang),sin(ang)); side=normalize(side+vec2(sign(side.x)*.9,0.));
-  vec2 w=wind(b.xz)+ring(b.xz)*1.1, lean=(vec2(-side.y,side.x)*(a.z-.3)*1.25+w)*h;
-  vec3 p=b; p.xz+=side*position.x*(.007+d*.00105)*(1.-t*.55)+lean*t*t; p.y+=h*t*(1.-.22*t*dot(w,w)*3.);
-  float face=abs(dot(normalize(vec2(-side.y,side.x)),normalize(SUN.xz)));
-  vC=vec4(t,shade,pt,mix(.35,1.3,face*face)*mix(.6,1.3,a.w)); vK=d;
-  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
-}`, `varying vec4 vC; varying float vK;
-void main(){
-  float t=vC.x; vec3 tip=mix(${col('#3f7a2a')},${col('#a9c25c')},smoothstep(.35,.8,vC.z));
-  vec3 c=mix(${col('#07170c')},${col('#23501f')},smoothstep(.1,.65,t)); c=mix(c,tip,smoothstep(.5,1.,t)*.85);
-  c*=vC.w*mix(.5,1.1,smoothstep(.28,.72,vC.z)); c+=${col('#d9d47a')}*.10*smoothstep(.7,1.,t)*vC.w;
-  c=mix(c,c*vec3(.28,.36,.55),vC.y*.95);
-  c=mix(c,${col('#6f93a8')},smoothstep(22.,48.,vK)*.16);
-  gl_FragColor=vec4(c,1.);
-}`, {}, { side: THREE.DoubleSide });
-const Q = small ? .5 : 1;
-const fields = [
-  scatter(blade(4), 60000 * Q | 0, 3, 13, 1, grassMat),
-  scatter(blade(2), 190000 * Q | 0, 12, 43, .8, grassMat),
-];
-const quad = new THREE.PlaneGeometry(2, 2);
-fields.push(scatter(quad, 15000 * (small ? .7 : 1) | 0, 3.6, 36, .95, mat(`${PLACE} varying vec2 vQ; varying float vS;
+/* ---------- daisies, and the coloured flowers that rain brings ---------- */
+L.scatter(st, L.quad, 17000 * (small ? .7 : 1) | 0, 3.6, 36, .95, st.mat(`${PLACE} varying vec2 vQ; varying float vS; varying vec3 vC;
 void main(){
   float press,shade,pt; vec3 b=place(press,shade,pt); float d=a.y;
   float band=exp(-pow((d-12.)/4.5,2.))*.2, near=-smoothstep(9.,6.,d)*.04;
   float on=step(texture(uN,vec3(b.xz*.09,.15)).g*.55+a.z*.45,.36+band+near);
-  float r=(.017+.015*a.w+d*.0007)*on*(1.-press);
+  float wet=texture2D(uGrow,maskUv(b.xz)).r, fresh=(1.-on)*smoothstep(a.w*.7,a.w*.7+.3,wet)*step(a.z,.85);
+  float r=((.017+.015*a.w+d*.0007)*on+(.026+.016*a.w+d*.0011)*fresh)*(1.-press);
+  float h=fract(a.w*7.13+a.z*3.7); vC=h<.3?${col('#ff6fa8')}:h<.55?${col('#ffd23c')}:h<.8?${col('#b77bff')}:${col('#ff7a4d')}; vC=mix(vec3(1.35,1.33,1.28),vC*1.25,fresh);
   vec2 w=wind(b.xz)+ring(b.xz); b.y+=mix(.26,.46,a.w)*mix(.8,1.2,pt); b.xz+=w*.3;
   b+=vec3(position.x*r,position.y*r*mix(.6,.95,a.z),position.y*r*.4);
   vQ=position.xy; vS=shade; gl_Position=projectionMatrix*viewMatrix*vec4(b,1.);
-}`, `varying vec2 vQ; varying float vS;
+}`, `varying vec2 vQ; varying float vS; varying vec3 vC;
 void main(){ float r=length(vQ),g=atan(vQ.y,vQ.x); if(r>.72+.28*cos(g*7.)) discard;
-  vec3 c=mix(${col('#f5c437')},mix(${col('#dfe3f7')},vec3(1.35,1.33,1.28),smoothstep(-.7,.6,vQ.y-vQ.x*.5)),smoothstep(.22,.34,r));
-  gl_FragColor=vec4(c*(1.-.6*vS),1.); }`, {}, { side: THREE.DoubleSide })));
+  vec3 c=mix(${col('#f5c437')},mix(vC*vec3(.6,.63,.78),vC,smoothstep(-.7,.6,vQ.y-vQ.x*.5)),smoothstep(.22,.34,r));
+  gl_FragColor=vec4(c*(1.-.6*vS),1.); }`, {}, { side: THREE.DoubleSide }));
 
-/* ---------- sheep: wool (stacked shells), face, legs, glow, ground mask ---------- */
-const merge = parts => { // [geometry, colour]
-  const P = [], N = [], C = [];
-  for (const [g0, hex] of parts) { const g = g0.index ? g0.toNonIndexed() : g0, c = new THREE.Color(hex); P.push(...g.attributes.position.array); N.push(...g.attributes.normal.array); for (let i = 0; i < g.attributes.position.count; i++) C.push(c.r, c.g, c.b); }
-  const g = new THREE.BufferGeometry(); [['position', P], ['normal', N], ['color', C]].forEach(([k, v]) => g.setAttribute(k, new THREE.Float32BufferAttribute(v, 3))); return g;
-};
-const ball = (x, y, z, sx, sy, sz, rz = 0, ry = 0) => new THREE.SphereGeometry(1, 14, 10).scale(sx, sy, sz).rotateZ(rz).rotateY(ry).translate(x, y, z);
-const SHELLS = small ? 8 : 11;
-const woolGeo = (() => {
-  const s = new THREE.IcosahedronGeometry(1, small ? 6 : 8).attributes.position.array, P = [], S = [];
-  for (let k = 0; k < SHELLS; k++) for (let i = 0; i < s.length; i += 3) { P.push(s[i], s[i + 1], s[i + 2]); S.push(k / (SHELLS - 1)); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('sh', new THREE.Float32BufferAttribute(S, 1)); return g;
-})();
-const info = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHEEP * 2 * 4), 4); // morph, seed, size, strength
-const spot = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHEEP * 2 * 4), 4); // x, z, height, yaw
-const inst = (geo, material) => { geo.setAttribute('info', info); const m = add(new THREE.InstancedMesh(geo, material, MAX_SHEEP * 2)); m.count = 0; return m; };
-const wool = inst(woolGeo, mat(`attribute float sh; attribute vec4 info; varying vec3 vO,vNw; varying vec2 vI; varying float vSh;
-void main(){ vec3 n=normalize(position); float l=texture(uN,n*.21+info.y).g;
-  vec3 p=n*(.86+.2*l+sh*mix(.20,.12,info.x)); vO=n; vSh=sh; vI=info.xy;
-  vNw=normalize(mat3(instanceMatrix)*n); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(p,1.); }`,
-`varying vec3 vO,vNw; varying vec2 vI; varying float vSh;
-void main(){ vec3 o=normalize(vO); float f=texture(uN,o*1.25+vI.y).g*.6+texture(uN,o*2.6+vI.y).r*.4;
-  float e=f-vSh*.78-.02, al=clamp(e/max(fwidth(e),.001)+.5,0.,1.); if(al<.02) discard;
-  vec3 n=normalize(vNw+(texture(uN,o*.42+vI.y).g-.5)*vec3(-.5,.9,.3));
-  float l=dot(n,SUN)*.5+.5;
-  vec3 sheep=mix(${col('#7f7ba4')},${col('#fff1e6')}*1.06,smoothstep(.3,.95,l)); sheep*=mix(.66,1.04,vSh)*mix(.8,1.1,f);
-  vec3 puff=mix(${col('#a3acdc')},vec3(1.06),smoothstep(.12,.88,l))*mix(.86,1.04,vSh);
-  gl_FragColor=vec4(mix(puff,sheep,clamp(vI.x,0.,1.)),al); }`, {}, { alphaToCoverage: true }));
-const bodyMat = mat(`attribute vec3 color; varying vec3 vN2,vC; void main(){ vN2=normalize(mat3(instanceMatrix)*normal); vC=color; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
-  `varying vec3 vN2,vC; void main(){ float l=dot(normalize(vN2),SUN)*.5+.5; gl_FragColor=vec4(vC*mix(vec3(.42,.44,.66),vec3(1.12,1.06,1.),smoothstep(.2,.9,l)),1.); }`);
-const DARK = '#4a3a38', head = inst(merge([
-  [ball(.13, -.03, 0, .2, .135, .125, -.42), DARK], [ball(-.02, .09, 0, .15, .13, .145), '#f4e6da'],
-  [ball(-.01, .03, .17, .05, .035, .11, 0, .35), DARK], [ball(-.01, .03, -.17, .05, .035, .11, 0, -.35), DARK],
-  [ball(.16, .045, .1, .022, .026, .02), '#0c0909'], [ball(.16, .045, -.1, .022, .026, .02), '#0c0909']]), bodyMat);
-const legs = inst(merge([[-.34, .2], [-.34, -.2], [.34, .2], [.34, -.2]].map(([x, z]) => [new THREE.CylinderGeometry(.06, .05, .5, 7).translate(x, -.25, z), DARK])), bodyMat);
-const glow = inst(quad.clone(), mat(`attribute vec4 info; varying vec2 vQ; varying float vA; void main(){ vQ=position.xy; vA=(1.-clamp(info.x,0.,1.))*info.w;
-  vec4 c=viewMatrix*vec4(instanceMatrix[3].xyz,1.); c.xy+=position.xy*info.z*1.55*step(.01,vA); c.z+=.1; gl_Position=projectionMatrix*c; }`,
-  `varying vec2 vQ; varying float vA; void main(){ float r=length(vQ); gl_FragColor=vec4(vec3(1.,.98,.95)*pow(max(0.,1.-r),2.2)*.42*vA,1.); }`, {}, { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-glow.renderOrder = 5;
+/* ---------- rain: x is an angle from the camera, so the shower stays under the cloud the finger shook ---------- */
+const rain = { value: new THREE.Vector3(0, .09, 0) }; // centre, half width, amount
+L.scatter(st, L.quad, small ? 1400 : 2600, 8, 34, 1, st.mat(`attribute vec4 a; uniform vec3 uRain; varying float vA; varying vec2 vQ;
+void main(){ float d=a.y; vec2 p=vec2((uRain.x+a.x*uRain.y*1.5)*d,-d); float g=H(p), top=CAMY+.15*d, f=fract(a.z*7.+uT*(1.5+a.w*.5)/(.35+.03*d));
+  vec3 b=vec3(p.x,mix(top,g,f),p.y); b.x+=position.x*(.006+d*.0006)+position.y*.03; b.y+=position.y*.32; vQ=position.xy;
+  vA=uRain.z*(1.-a.x*a.x)*step(.02,uRain.z)*smoothstep(0.,.1,f); gl_Position=projectionMatrix*viewMatrix*vec4(b,1.)*step(.01,uRain.z); }`,
+  `varying float vA; varying vec2 vQ; void main(){ gl_FragColor=vec4(${col('#dbe6ff')},vA*.5*(1.-vQ.x*vQ.x)*smoothstep(1.,-.6,vQ.y)); }`, { uRain: rain }, { transparent: true, depthWrite: false }));
+const soakD = { value: 0 }, soak = st.pass(`uniform vec3 uRain; uniform float uD; void main(){ float d=vUv.y*44.+.01, x=(vUv.x-.5)*64./d, k=(x-uRain.x)/uRain.y;
+  gl_FragColor=vec4(exp(-k*k*1.6)*uRain.z*uD*.34*smoothstep(5.,9.,d),0.,0.,1.); }`, { uRain: rain, uD: soakD }, { transparent: true, blending: THREE.AdditiveBlending });
+st.before.push(dt => { soakD.value = dt; if (rain.value.z > .02) soak(rtBloom); });
 
-const maskScene = new THREE.Scene(), maskGeo = quad.clone(); maskGeo.setAttribute('spot', spot); maskGeo.setAttribute('info', info);
-const mask = new THREE.InstancedMesh(maskGeo, mat(`attribute vec4 spot,info; varying vec2 vQ; varying vec4 vI; void main(){ vQ=position.xy*2.6; vI=vec4(spot.z,info.xzw);
-  gl_Position=vec4(maskUv(spot.xy+vQ*info.z)*2.-1.,0.,1.); }`,
-  `varying vec2 vQ; varying vec4 vI; void main(){ float h=max(vI.x,0.); vec2 o=vec2(.42,-.3)*(1.+h*1.6); vec2 q=(vQ-o)/vec2(1.,.72);
-   float s=exp(-dot(q,q)*1.5/(1.+h))/(1.+h*.9); gl_FragColor=vec4(s*1.15,exp(-dot(vQ,vQ)*2.6)*exp(-h*5.),0.,1.)*vI.w; }`, {}, { depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, transparent: true }), MAX_SHEEP * 2);
-mask.frustumCulled = false; maskScene.add(mask);
+/* ---------- animals ---------- */
+const DARK = '#4a3a38', body = L.solid(st), wool = L.woolly(st, MAX + 16);
+const face = [[ball(.16, .045, .1, .022, .026, .02), '#0c0909'], [ball(.16, .045, -.1, .022, .026, .02), '#0c0909']];
+const sheepHead = [[ball(.13, -.03, 0, .2, .135, .125, -.42), DARK], [ball(-.01, .03, .17, .05, .035, .11, 0, .35), DARK], [ball(-.01, .03, -.17, .05, .035, .11, 0, -.35), DARK], ...face];
+const headW = pool(st, merge([...sheepHead, [ball(-.02, .09, 0, .15, .13, .145), '#f4e6da']]), body, MAX + 16);
+const headB = pool(st, merge([...sheepHead, [ball(-.02, .09, 0, .15, .13, .145), '#2b2730']]), body, MAX + 16);
+const horn = s => [0, 1, 2, 3, 4].map(i => [ball(-.04 - i * .05, .16 + i * .055 - i * i * .004, s * (.06 + i * .012), .04 - i * .006, .045 - i * .005, .035 - i * .005), '#8b7a5e']);
+const goatHead = pool(st, merge([[ball(.12, -.02, 0, .2, .1, .095, -.38), '#e9dccb'], [ball(-.04, .05, 0, .12, .12, .1), '#b98d62'], [ball(-.2, -.14, 0, .13, .24, .1, -.6), '#b98d62'],
+  [ball(.2, -.19, 0, .035, .1, .03, .15), '#f2e8da'], [ball(-.04, .05, .16, .035, .03, .1, 0, .5), '#b98d62'], [ball(-.04, .05, -.16, .035, .03, .1, 0, -.5), '#b98d62'], ...horn(1), ...horn(-1), ...face]), body, MAX + 16);
+const legGeo = (x, z, r, l, c) => merge([[-x, z], [-x, -z], [x, z], [x, -z]].map(([a, b]) => [new THREE.CylinderGeometry(r, r * .8, l, 7).translate(a, -l / 2, b), c]));
+const legs = pool(st, legGeo(.34, .2, .06, .5, DARK), body, MAX + 16), goatLegs = pool(st, legGeo(.36, .15, .05, .62, '#8a6444'), body, MAX + 16);
+const parts = [headW, headB, goatHead, legs, goatLegs];
+const COATS = { sheep: rgb('#fff1e6'), goat: rgb('#d9b48c'), dark: rgb('#4d4756') };
+const birds = L.flyers(st, L.BIRD(), { max: 12, speed: 3.2, flap: [8, .6], size: .85, target: () => { const d = 14 + rnd() * 18; return { x: (rnd() * 2 - 1) * d * TAN_V * st.aspect * .9, y: CAM_Y + d * (.05 + rnd() * .2), z: -d }; } });
+const fly = { value: 0 }; L.fireflies(st, small ? 90 : 170, fly);
 
-/* ---------- depth of field and grade ---------- */
-const px = { value: new THREE.Vector2() };
-const cocPass = pass(`uniform sampler2D uS,uD;
-void main(){ float z=texture2D(uD,vUv).r*2.-1., d=2.*900.*.5/(900.5-z*899.5);
-  float c=.115*(1./15.-1./d); c=sign(c)*max(abs(c)-.0026,0.); gl_FragColor=vec4(min(texture2D(uS,vUv).rgb,vec3(3.)),clamp(c,-.018,.018)); }`,
-  { uS: { value: rtScene.texture }, uD: { value: rtScene.depthTexture } });
-const blurPass = pass(`uniform sampler2D uS;
-void main(){ vec4 c=texture2D(uS,vUv); vec3 s=c.rgb; float w=1., nearW=0., R=.018;
-  for(int i=1;i<=56;i++){ float f=sqrt(float(i)/56.)*R, g=float(i)*2.39996; vec4 q=texture2D(uS,vUv+vec2(cos(g)/uAspect,sin(g))*f);
-    float k=abs(q.a); if(q.a>c.a) k=min(k,abs(c.a)*2.); float m=smoothstep(f-.0012,f+.0012,k); s+=mix(s/w,q.rgb,m); w+=1.; if(q.a<0.) nearW+=m*step(q.a,c.a); }
-  gl_FragColor=vec4(s/w,max(abs(c.a),nearW/56.*.012)); }`, { uS: { value: rtCoc.texture } });
-const finalPass = pass(`uniform sampler2D uS,uB;
-void main(){ vec2 o=1.1/vec2(textureSize(uB,0)); vec4 b=.25*(texture2D(uB,vUv+o)+texture2D(uB,vUv-o)+texture2D(uB,vUv+o*vec2(1.,-1.))+texture2D(uB,vUv+o*vec2(-1.,1.))); vec3 c=mix(texture2D(uS,vUv).rgb,b.rgb,smoothstep(.0004,.0022,b.a));
-  c=mix(c,.78+.22*(1.-exp(-(c-.78)/.22)),step(.78,c));
-  c=mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,1.1); c=pow(max(c,0.),vec3(1./2.2)); c=mix(c,c*c*(3.-2.*c),.22);
-  vec2 v=vUv-.5; c*=1.-dot(v,v)*.22;
-  gl_FragColor=vec4(c+(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.,1.); }`,
-  { uS: { value: rtScene.texture }, uB: { value: rtBlur.texture } });
-
-/* ---------- flock ---------- */
 const flock = [];
-const makeSheep = o => { const s = { x: 0, y: 0, z: -20, vy: 0, yaw: (rnd() < .5 ? 0 : Math.PI) + (rnd() - .5) * 1.1, size: 1, grow: 1, morph: 1, q: 0, qv: 0, age: 0, seed: rnd() * 9, state: 'idle', tx: null, wait: rnd() * 9, own: false, ...o }; flock.push(s); return s; };
-// screen x (-1..1 of a portrait view), distance
+const make = o => { const s = { x: 0, y: 0, z: -20, vy: 0, yaw: (rnd() < .5 ? 0 : Math.PI) + (rnd() - .5) * 1.1, size: 1, grow: 1, morph: 1, q: 0, qv: 0, age: 0, seed: rnd() * 9, state: 'idle', tx: null, wait: rnd() * 9, own: false, goat: false, dark: 0, nap: 0, ...o }; flock.push(s); return s; };
 [[-.28, 33], [.02, 35.5], [.36, 30], [.5, 34], [.88, 31], [.42, 20.5], [-.86, 17], [-1.9, 26], [-2.6, 32], [2, 24], [2.9, 31], [-3.3, 19], [3.5, 18], [1.5, 34]]
-  .forEach(([u, d]) => { const x = u * d * .165; makeSheep({ x, z: -d, y: H(x, -d), size: .62 + rnd() * .1 }); });
+  .forEach(([u, d]) => { const x = u * d * .165; make({ x, z: -d, y: H(x, -d), size: .62 + rnd() * .1 }); });
+
+/* ---------- day, night, storm ---------- */
+const ORB_Y = .74, ORB_LOW = .02;
+let cloudS = 1, night = false, low = 0, sink = 0, storm = 0, raining = 0, nightAmt = 0, duskAmt = 0;
+const orbX = () => -Math.min(.62 * st.aspect, .9);
+const overOrb = (nx, ny) => Math.hypot(nx * st.aspect - orb.value.x, ny - orb.value.y) < .15;
+const flip = () => { if (!sink) sink = 1; }; // the orb sets, swaps, and the other one rises
+const toCloud = (nx, ny) => { const r = st.ray(nx, ny, CLOUD_D); return new THREE.Vector3(r.x / cloudS, (r.y - CLOUD_Y) / cloudS, 0); };
+const overCloud = (nx, ny) => { const p = toCloud(nx, ny); return cu.uB.value.some(b => Math.hypot(p.x - b.x, p.y - b.y) < b.w + .7); };
+const pour = nx => { raining = 6; rain.value.x = nx * TAN_V * st.aspect; rain.value.y = clamp(.16 * st.aspect, .07, .16); };
 
 /* ---------- gesture ---------- */
-let W = 1, HH = 1, aspect = 1, cloudS = 1, drag = null, auto = null, time = 0;
-const ray = (nx, ny, d) => ({ x: nx * TAN_V * aspect * d, y: CAM_Y + ny * TAN_V * d });
-const toCloud = (nx, ny) => { const r = ray(nx, ny, CLOUD_D); return new THREE.Vector3(r.x / cloudS, (r.y - CLOUD_Y) / cloudS, 0); };
-const overCloud = (nx, ny) => { const p = toCloud(nx, ny); return cu.uB.value.some(b => Math.hypot(p.x - b.x, p.y - b.y) < b.w + .7); };
-// Where the finger's ray meets the meadow; above the ridge it stays at FAR_D.
-const aim = (nx, ny) => {
-  for (let d = NEAR_D; d < FAR_D; d += .1) { const r = ray(nx, ny, d), h = H(r.x, -d); if (r.y <= h) return { x: r.x, y: h, z: -d, meadow: true }; }
-  const r = ray(nx, ny, FAR_D), h = H(r.x, -FAR_D); return { x: r.x, y: Math.max(r.y, h), z: -FAR_D, meadow: r.y < h + .7 };
-};
-const ndc = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2]; };
-const grab = (nx, ny, id) => {
-  const s = makeSheep({ state: 'drag', morph: 0, grow: 0, size: .76 + rnd() * .1, own: true });
-  drag = { id, s, nx, ny, sx: nx, sy: ny, vx: 0, vy: 0, a: toCloud(nx, ny), pull: 0 };
-  cu.uDent.value.set(drag.a.x, drag.a.y, 1, 0);
-};
-const drop = () => {
-  const { s, sx, sy } = drag, t = aim(sx, sy);
-  if (t.meadow && drag.pull > 2.5) { s.state = 'fall'; s.vy = 0; hint.classList.add('off'); }
-  else sendBack(s, drag.a);
-  drag = null;
-  const mine = flock.filter(o => o.state !== 'back'); // flock is full: the oldest sheep becomes cloud again
-  if (mine.length > MAX_SHEEP) { const old = mine.find(o => o.own && o !== s); if (old) sendBack(old, new THREE.Vector3((rnd() - .5) * 8, 0, 0)); }
-};
+const done = {}; // which tricks the visitor has found
+const TIPS = [['hill', 'Thả lên đồi xa xem ra con gì'], ['sky', 'Thử thả cụm mây ngay giữa trời'], ['dark', 'Giữ yên ngón tay trên mây để mây xám lại'], ['rain', 'Nắm mây rồi lắc qua lắc lại'], ['night', 'Kéo mặt trời xuống sau núi']];
+const found = k => { done[k] = true; const t = TIPS.find(([n]) => !done[n]); t ? L.say(t[1], 9) : L.hint.classList.add('off'); };
+const g = L.gesture({
+  can: (x, y) => overOrb(x, y) || overCloud(x, y),
+  down(g) {
+    g.kind = overOrb(g.nx, g.ny) ? 'orb' : 'cloud'; if (g.kind === 'orb') { g.off = orb.value.y - g.ny; return; }
+    Object.assign(g, { a: toCloud(g.nx, g.ny), pull: 0, hold: 0, turns: [], dir: 0, ext: g.nx, s: make({ state: 'drag', morph: 0, grow: 0, size: .76 + rnd() * .1, own: true }) });
+    cu.uDent.value.set(g.a.x, g.a.y, 1, 0);
+  },
+  up(g) {
+    if (g.kind === 'orb') { if (low > .5) { flip(); } return; }
+    const s = g.s, t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D);
+    if (t.hit && g.pull > 2.5) { s.goat = -t.z > HILL_D; s.state = 'fall'; s.vy = 0; s.yaw = (rnd() < .5 ? 0 : Math.PI) + (rnd() - .5) * 1.1; if (s.dark) done.dark = true; found(s.goat ? 'hill' : 'first'); }
+    else if (g.pull > 4) { s.state = 'bird'; s.age = 0; if (s.dark) done.dark = true; found('sky'); }
+    else sendBack(s, g.a);
+    const mine = flock.filter(o => o.state !== 'back' && o.state !== 'bird' && o.state !== 'hop'); // flock is full: the oldest becomes cloud again
+    if (mine.length > MAX) { const old = mine.find(o => o.own && o !== s); if (old) sendBack(old, new THREE.Vector3((rnd() - .5) * 8, 0, 0)); }
+  },
+  auto(g) { const x = (Math.random() - .5) * .5 / Math.max(st.aspect, .6); g.play([[x, .42], [(Math.random() - .5) * 1.3, -.02 - Math.random() * .6]], 1.5); },
+});
 const sendBack = (s, a) => { const k = FAR_D / CLOUD_D; s.state = 'back'; s.age = 0; s.from = [s.x, s.y, s.z, s.grow]; s.to = [a.x * cloudS * k, CAM_Y + (a.y * cloudS + CLOUD_Y - CAM_Y) * k, -FAR_D]; };
-canvas.addEventListener('pointerdown', e => { const p = ndc(e); if (drag || !e.isPrimary || e.button || !overCloud(...p)) return; canvas.setPointerCapture(e.pointerId); grab(...p, e.pointerId); canvas.style.cursor = 'grabbing'; });
-canvas.addEventListener('pointermove', e => { const p = ndc(e); if (drag?.id === e.pointerId) [drag.nx, drag.ny] = p; else if (!drag) canvas.style.cursor = overCloud(...p) ? 'grab' : ''; });
-for (const k of ['pointerup', 'pointercancel']) canvas.addEventListener(k, e => { if (drag?.id !== e.pointerId) return; canvas.style.cursor = ''; drag.id = null; drag.up = true; });
-canvas.addEventListener('keydown', e => {
-  if ((e.key !== 'Enter' && e.key !== ' ') || drag) return; e.preventDefault();
-  const x = (Math.random() - .5) * .5 / Math.max(aspect, .6); grab(x, .42, 'key'); auto = { t: 0, x0: x, x1: (Math.random() - .5) * 1.3, y1: -.2 - Math.random() * .45 };
+
+/* ---------- counting sheep ---------- */
+const fence = st.add(new THREE.Mesh(merge([-1.5, 0, 1.5].map(z => [new THREE.BoxGeometry(.1, .95, .1).translate(0, .42, z), '#e9ddc8']).concat([.35, .68].map(y => [new THREE.BoxGeometry(.06, .11, 3.5).translate(0, y, 0), '#f4ead8']))),
+  st.mat(`attribute vec3 color; varying vec3 vC; void main(){ vC=color*(.6+.5*max(0.,dot(normalize(mat3(modelMatrix)*normal),SUN))); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`, `varying vec3 vC; void main(){ gl_FragColor=vec4(vC,1.); }`)));
+fence.position.set(0, H(0, -LANE), -LANE); fence.rotation.y = .42; fence.scale.setScalar(1e-4);
+const countEl = document.getElementById('count');
+let counting = false, n = 0, next = 0, wasNight = false, audio = null;
+const windSound = on => {
+  if (!on) { audio?.close(); audio = null; return; }
+  try {
+    audio = new AudioContext(); const b = audio.createBuffer(1, audio.sampleRate * 6, audio.sampleRate), d = b.getChannelData(0); let v = 0;
+    for (let i = 0; i < d.length; i++) { v = v * .985 + (Math.random() * 2 - 1) * .015; d[i] = v * 6 * Math.min(1, i / 9e3, (d.length - i) / 9e3); }
+    const s = audio.createBufferSource(), f = audio.createBiquadFilter(), gain = audio.createGain(), o = audio.createOscillator(), og = audio.createGain();
+    s.buffer = b; s.loop = true; f.type = 'lowpass'; f.frequency.value = 520; gain.gain.value = .16; o.frequency.value = .09; og.gain.value = .08;
+    o.connect(og).connect(gain.gain); s.connect(f).connect(gain).connect(audio.destination); s.start(); o.start();
+  } catch { audio = null; } // no audio: counting still works
+};
+L.button('Ngày / đêm', () => { flip(); done.night = true; });
+L.button('Mưa', () => { pour(0); done.rain = true; });
+L.button('Đếm cừu', b => {
+  counting = !counting; b.setAttribute('aria-pressed', counting); b.textContent = counting ? 'Dừng đếm' : 'Đếm cừu'; countEl.classList.toggle('on', counting); windSound(counting);
+  if (counting) { wasNight = night; n = 0; next = 1; countEl.textContent = '0'; if (!night) flip(); L.say('Nhìn cừu nhảy qua hàng rào. Màn hình sẽ tối dần.', 6); }
+  else if (night && !wasNight) flip();
 });
 
 /* ---------- simulation ---------- */
-const M = new THREE.Matrix4(), Qt = new THREE.Quaternion(), E = new THREE.Euler(), Vp = new THREE.Vector3(), Vs = new THREE.Vector3();
-const put = (mesh, i, x, y, z, yaw, pitch, sx, sy = sx, sz = sx) => mesh.setMatrixAt(i, M.compose(Vp.set(x, y, z), Qt.setFromEuler(E.set(0, yaw, pitch, 'YXZ')), Vs.set(Math.max(sx, 1e-4), Math.max(sy, 1e-4), Math.max(sz, 1e-4))));
 const step = dt => {
-  if (auto) { auto.t += dt / 1.5; const k = smooth(0, 1, auto.t); drag.nx = mix(auto.x0, auto.x1, k); drag.ny = mix(.42, auto.y1, k); if (auto.t > 1.25) { auto = null; drop(); } }
-  const P = cu.uP.value, dent = cu.uDent.value;
-  if (drag) {
-    const g = drag, s = g.s;
-    g.vx += ((g.nx - g.sx) * 170 - g.vx * 21) * dt; g.vy += ((g.ny - g.sy) * 170 - g.vy * 21) * dt; g.sx += g.vx * dt; g.sy += g.vy * dt;
-    const c = toCloud(g.sx, g.sy); g.pull = Math.max(g.pull, c.distanceTo(g.a));
-    const out = smooth(.4, 5, g.pull), t = aim(g.sx, g.sy);
-    s.x = t.x; s.z = t.z; s.y = t.y + HOVER * out + Math.sin(time * 2.4) * .04 * out; s.grow = smooth(.3, 4, g.pull);
+  const t0 = st.time, P = cu.uP.value, dent = cu.uDent.value;
+  // sun and moon
+  let goal = 0;
+  if (g.on && g.kind === 'orb') { goal = clamp((ORB_Y - g.sy - g.off) / (ORB_Y - ORB_LOW)); low = goal; }
+  else if (sink) { low = Math.min(1.25, low + dt * 1.1); if (low >= 1.25) { night = !night; sink = 0; done.night = true; } }
+  else low = Math.max(0, low - dt * Math.max(.15, low) * 1.6);
+  const l = clamp(low);
+  duskAmt = night ? smooth(.45, 1, l) * .75 : smooth(.12, .9, l); nightAmt = night ? 1 - .55 * smooth(.3, 1, l) : .45 * smooth(.6, 1, l);
+  orb.value.set(orbX() + (g.on && g.kind === 'orb' ? (g.sx * st.aspect - orbX()) * .35 : 0), mix(ORB_Y, ORB_LOW, low), night ? 1 : 0, 1 - storm * .75);
+  // storm and rain
+  raining = Math.max(0, raining - dt); rain.value.z += ((raining > 0 ? 1 : 0) - rain.value.z) * Math.min(1, dt * 2.5);
+  const brew = raining > 0 || (g.on && g.kind === 'cloud' && g.hold > .45);
+  storm = clamp(storm + dt * (brew ? 1.1 : -.35)); tod.value.set(duskAmt, nightAmt, storm); fly.value = smooth(.75, 1, nightAmt) * (1 - storm);
+
+  if (g.on && g.kind === 'cloud') {
+    const s = g.s, c = toCloud(g.sx, g.sy); g.pull = Math.max(g.pull, c.distanceTo(g.a)); if (g.pull < 1.3) g.hold += dt; else if (g.pull > 5) g.hold = 0;
+    if (g.pull < 5) s.dark = storm > .5 ? 1 : 0;
+    if (!g.dir) { if (Math.abs(g.nx - g.ext) > .05) g.dir = Math.sign(g.nx - g.ext); } // a shake: the finger keeps changing direction
+    else if ((g.nx - g.ext) * g.dir > 0) g.ext = g.nx; else if ((g.ext - g.nx) * g.dir > .06) { g.dir = -g.dir; g.ext = g.nx; g.turns.push(t0); }
+    g.turns = g.turns.filter(t => t0 - t < 1.5);
+    const out = smooth(.4, 5, g.pull), t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D);
+    s.x = t.x; s.z = t.z; s.y = t.y + HOVER * out + Math.sin(t0 * 2.4) * .04 * out; s.grow = smooth(.3, 4, g.pull);
     s.q = clamp(Math.abs(g.vy) * .07 - Math.abs(g.vx) * .05, -.16, .2);
-    const n = clamp(1 - c.distanceTo(g.a) / 7.5) * (g.pull > 7.5 ? 0 : 1);
-    cu.uA.value.copy(g.a); P.set(c.x, c.y + .5 * out, 0, 1.25 * smooth(0, .75, n)); dent.w = Math.max(dent.w, out * .9);
-    if (g.up && Math.hypot(g.nx - g.sx, g.ny - g.sy) < .04) drop(); // a quick flick: let the tuft catch up first
+    const k = clamp(1 - c.distanceTo(g.a) / 7.5) * (g.pull > 7.5 ? 0 : 1);
+    cu.uA.value.copy(g.a); P.set(c.x, c.y + .5 * out, 0, 1.25 * smooth(0, .75, k)); dent.w = Math.max(dent.w, out * .9);
+    if (g.turns.length >= 3) { pour(g.sx); sendBack(s, g.a); g.cancel(); found('rain'); }
   } else { P.w = Math.max(0, P.w - dt * 4); dent.w = Math.max(0, dent.w - dt * .3); }
-  const r = U.uRing.value; r.z += dt; r.w = Math.max(0, r.w - dt * 1.3 * (.3 + r.w));
+
+  // counting
+  const fs = fence.scale.x, fk = clamp(fs + dt * (counting && nightAmt > .6 ? 1.6 : -2), 1e-4); fence.scale.setScalar(fk);
+  st.dim.value += ((counting ? Math.min(.8, n * .018) : 0) - st.dim.value) * Math.min(1, dt * .8);
+  if (counting && fk > .95 && (next -= dt) < 0) { next = 3.3 + Math.min(n * .03, 1.5); const w = LANE * TAN_V * st.aspect + 1.3; make({ state: 'hop', x: -w, z: -LANE, yaw: 0, size: .7, end: w, done: false, tx: 0, dark: n % 9 === 8 ? 1 : 0 }); }
 
   for (let i = flock.length; i--;) {
-    const s = flock[i]; s.age += dt;
+    const s = flock[i]; s.age += dt; s.nap += ((s.state === 'idle' && nightAmt > .75 ? 1 : 0) - s.nap) * Math.min(1, dt * (.5 + s.seed * .1));
     if (s.state === 'fall') {
       s.vy -= 11 * dt; s.y += s.vy * dt; const h = H(s.x, s.z);
-      if (s.y <= h) { s.y = h; s.qv = s.vy * 1.15; s.state = 'land'; s.age = 0; r.set(s.x, s.z, 0, 1); }
+      if (s.y <= h) { s.y = h; s.qv = s.vy * 1.15; s.state = 'land'; s.age = 0; st.U.uRing.value.set(s.x, s.z, 0, 1); }
     } else if (s.state === 'land') {
       const t = clamp((s.age - .38) / .75); s.morph = t <= 0 ? 0 : 1 - Math.pow(2, -9 * t) * Math.cos(t * 9); // overshoots, then settles at 1
       if (t >= 1) { s.morph = 1; s.state = 'idle'; s.wait = 2 + rnd() * 3; }
+    } else if (s.state === 'bird') {
+      s.y += dt * .8; s.q = -.25 * smooth(0, .3, s.age); s.grow = 1 - smooth(.15, .5, s.age);
+      if (s.age > .3 && !s.hatched) { s.hatched = true; birds.spawn({ x: s.x, y: s.y, z: s.z, yaw: rnd() * 6, tint: s.dark ? [.1, .1, .14] : [1, 1, 1] }); }
+      if (s.age > .5) { flock.splice(i, 1); continue; }
+    } else if (s.state === 'hop') {
+      s.x += dt * 1.55; const u = s.x / 1.15; s.y = H(s.x, s.z) + (Math.abs(u) < 1 ? 1.15 * (1 - u * u) : 0); s.pitch = Math.abs(u) < 1 ? -u * .5 : 0;
+      if (!s.done && s.x > 0) { s.done = true; if (counting) countEl.textContent = ++n; }
+      if (s.x > s.end) { flock.splice(i, 1); continue; }
     } else if (s.state === 'back') {
       const t = smooth(0, 1.3, s.age); s.x = mix(s.from[0], s.to[0], t); s.y = mix(s.from[1], s.to[1], t * t); s.z = mix(s.from[2], s.to[2], t);
       s.morph = Math.max(0, s.morph - dt * 4); s.grow = s.from[3] * (1 - smooth(.8, 1.3, s.age)); if (s.age > 1.3) { flock.splice(i, 1); continue; }
     } else if (s.state === 'idle') {
-      if (s.tx === null && (s.wait -= dt) < 0) { s.tx = s.x + (rnd() < .5 ? -1 : 1) * (.9 + rnd()); s.tz = clamp(s.z + (rnd() - .5) * .9, -35.5, -NEAR_D); s.wait = 5 + rnd() * 12; }
+      if (nightAmt > .75) s.tx = null; else if (s.tx === null && (s.wait -= dt) < 0) { s.tx = s.x + (rnd() < .5 ? -1 : 1) * (.9 + rnd()); s.tz = clamp(s.z + (rnd() - .5) * .9, -35.5, -NEAR_D); s.wait = 5 + rnd() * 12; }
       if (s.tx !== null) {
         const dx = s.tx - s.x, dz = s.tz - s.z, l = Math.hypot(dx, dz); let a = Math.atan2(-dz, dx) - s.yaw; a = Math.atan2(Math.sin(a), Math.cos(a));
         s.yaw += clamp(a, -1, 1) * dt * 1.4; if (Math.abs(a) < .5) { s.x += dx / l * dt * .22; s.z += dz / l * dt * .22; } if (l < .1 || rnd() < dt * .05) s.tx = null;
       }
       for (const o of flock) if (o !== s && (o.state === 'idle' || o.state === 'land')) { const dx = s.x - o.x, dz = s.z - o.z, l = Math.hypot(dx, dz) || .01, m = 1.35; if (l < m) { s.x += dx / l * (m - l) * dt * 2; s.z += dz / l * (m - l) * dt * 2; } }
+      if (counting && Math.abs(s.z + LANE) < 2.2) s.z += (s.z > -LANE ? 1 : -1) * dt * 1.2; // keep the jumping lane clear
       s.y = H(s.x, s.z);
     }
-    if (s.state !== 'drag') { s.qv += (-s.q * 190 - s.qv * 11) * dt; s.q = clamp(s.q + s.qv * dt, -.45, .4); }
+    if (s.state !== 'drag' && s.state !== 'bird') { s.qv += (-s.q * 190 - s.qv * 11) * dt; s.q = clamp(s.q + s.qv * dt, -.45, .4); }
   }
 };
 const pose = () => {
-  const n = Math.min(flock.length, MAX_SHEEP * 2);
-  for (let i = 0; i < n; i++) {
-    const s = flock[i], m = s.morph, k = s.size * s.grow, walk = s.state === 'idle' && s.tx !== null ? 1 : 0, br = 1 + Math.sin(time * 1.7 + s.seed * 5) * .012;
-    const sy = (1 + s.q) * br, sh = 1 - s.q * .5, cy = s.y + (mix(.46, .5, m) + walk * Math.abs(Math.sin(time * 5 + s.seed)) * .02) * k * (1 + s.q * .7);
-    put(wool, i, s.x, cy, s.z, s.yaw, walk * Math.sin(time * 5 + s.seed) * .025, k * mix(.6, .74, m) * sh, k * mix(.6, .53, m) * sy, k * mix(.6, .52, m) * sh);
-    const graze = smooth(.1, .7, Math.sin(time * .33 + s.seed * 7)) * (1 - walk) * (s.state === 'idle' ? 1 : 0), hs = k * clamp((m - .25) / .75, 0, 1.25) * 1.12;
-    const hx = (.74 + .05 * graze) * k * m, hy = (.2 - .36 * graze) * k;
-    put(head, i, s.x + Math.cos(s.yaw) * hx, cy + hy, s.z - Math.sin(s.yaw) * hx, s.yaw, -.15 - graze * .75 + Math.sin(time * 1.1 + s.seed * 3) * .05, hs);
-    put(legs, i, s.x, cy - .28 * k, s.z, s.yaw, 0, k * clamp(m));
-    put(glow, i, s.x, cy, s.z, 0, 0, 1);
-    info.setXYZW(i, m, s.seed, k, s.grow); spot.setXYZW(i, s.x, s.z, s.y - H(s.x, s.z), s.yaw);
+  wool.reset(); parts.forEach(p => p.reset()); const t = st.time;
+  for (const s of flock) {
+    const m = s.morph, k = s.size * s.grow, walk = (s.state === 'idle' && s.tx !== null) || s.state === 'hop' ? 1 : 0, br = 1 + Math.sin(t * 1.7 + s.seed * 5) * .012, G = s.goat;
+    const sy = (1 + s.q) * br, sh = 1 - s.q * .5, cy = s.y + (mix(.46, G ? .66 : .5, m) - s.nap * (G ? .3 : .16) + walk * Math.abs(Math.sin(t * 5 + s.seed)) * .02) * k * (1 + s.q * .7);
+    const pitch = (s.pitch || 0) + walk * Math.sin(t * 5 + s.seed) * .025, w = G ? [.62, .37, .31] : [.74, .53, .52];
+    wool.put(s.x, cy, s.z, s.yaw, pitch, k * mix(.6, w[0], m) * sh, k * mix(.6, w[1], m) * sy, k * mix(.6, w[2], m) * sh,
+      { morph: m, seed: s.seed, size: k, grow: s.grow, coat: s.dark ? COATS.dark : G ? COATS.goat : COATS.sheep, puff: s.dark ? .3 : 1, lift: s.y - H(s.x, s.z) });
+    const graze = Math.max(s.nap * .8, smooth(.1, .7, Math.sin(t * .33 + s.seed * 7)) * (1 - walk) * (s.state === 'idle' ? 1 : 0)), hs = k * clamp((m - .25) / .75, 0, 1.25) * 1.12;
+    const hx = ((G ? .72 : .74) + .05 * graze) * k * m, hy = ((G ? .42 : .2) - (G ? .5 : .36) * graze) * k + Math.sin(pitch) * hx;
+    if (hs > .01) (G ? goatHead : s.dark ? headB : headW).put(s.x + Math.cos(s.yaw) * hx, cy + hy, s.z - Math.sin(s.yaw) * hx, s.yaw, -.15 - graze * .75 + Math.sin(t * 1.1 + s.seed * 3) * .05, 0, hs);
+    if (m > .05) (G ? goatLegs : legs).put(s.x, cy - (G ? .14 : .28) * k, s.z, s.yaw, pitch, 0, k * clamp(m) * (1 - s.nap * .4));
   }
-  for (const o of [wool, head, legs, glow, mask]) { o.count = n; if (o !== mask) o.instanceMatrix.needsUpdate = true; }
-  info.needsUpdate = spot.needsUpdate = true;
+  wool.flush(); parts.forEach(p => p.flush());
 };
-
-/* ---------- size and loop ---------- */
-let dpr = Math.min(devicePixelRatio || 1, small ? 2 : 1.75);
-const resize = () => {
-  W = innerWidth || 1; HH = innerHeight || 1; aspect = W / HH; cloudS = mix(1, 1.4, smooth(.6, 1.6, aspect));
-  renderer.setPixelRatio(dpr); renderer.setSize(W, HH, false);
-  const w = Math.max(2, W * dpr | 0), h = Math.max(2, HH * dpr | 0);
-  rtScene.setSize(w, h); rtCoc.setSize(w >> 1, h >> 1); rtBlur.setSize(w >> 1, h >> 1); rtCloud.setSize(Math.max(2, W * .45 | 0), Math.max(2, HH * .45 | 0));
-  camera.aspect = U.uAspect.value = aspect; camera.updateProjectionMatrix(); cu.uS.value = cloudS;
-  for (const g of fields) g.instanceCount = g.userData.count * clamp(.38 + aspect * .36, .4, 1) | 0;
-};
-addEventListener('resize', resize); resize();
-
-let last = performance.now(), slow = 0, frames = 0;
-const frame = now => {
-  const raw = (now - last) / 1000, dt = Math.min(raw, .05); last = now; time += dt; U.uT.value = calm ? 0 : time;
-  step(dt / 2); step(dt / 2); pose();
-  for (let i = 0; i < 8; i++) { cu.uB.value[i].x = BLOBS[i][0] + (calm ? 0 : Math.sin(time * .11 + i) * .25); cu.uB.value[i].y = BLOBS[i][1] + (calm ? 0 : Math.sin(time * .17 + i * 2) * .12); }
-  renderer.setRenderTarget(rtMask); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(maskScene, camera);
-  cloudPass(rtCloud);
-  renderer.setRenderTarget(rtScene); renderer.clear(); renderer.render(scene, camera);
-  cocPass(rtCoc); blurPass(rtBlur); finalPass(null);
-  // Slow device: lower the resolution in steps until it keeps up.
-  if (raw < .25 && ++frames > 30) { slow += raw; if (frames === 90) { if (slow / 60 > .024 && dpr > .75) { dpr = Math.max(.75, dpr * .8); resize(); } frames = 30 - 1; slow = 0; } }
-  requestAnimationFrame(frame);
-};
-requestAnimationFrame(frame);
+st.run(dt => {
+  for (let i = 0; i < 2; i++) { g.update(dt / 2); step(dt / 2); }
+  birds.update(dt); pose();
+  for (let i = 0; i < 8; i++) { cu.uB.value[i].x = BLOBS[i][0] + (calm ? 0 : Math.sin(st.time * .11 + i) * .25); cu.uB.value[i].y = BLOBS[i][1] + (calm ? 0 : Math.sin(st.time * .17 + i * 2) * .12); }
+});
 </script>
 </body>
 </html>

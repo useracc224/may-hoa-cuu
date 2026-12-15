@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Trăng xuống hồ</title>
+<meta name="claude:search" content="An interactive night lake in the browser. You break a piece off the full moon, drag it down and drop it in the water, where it splashes and becomes a school of glowing fish. Stars, mountains, fireflies and rippling reflections. A WebGL toy, sister to the cloud-sheep meadow.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<style>:root{--bg:linear-gradient(#060b28,#41639c 50%,#0a1c40 51%,#04122c)}</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="button" aria-label="Hồ đêm trăng. Nhấn Enter hoặc phím cách để thả một mảnh trăng xuống hồ thành đàn cá."></canvas>
+<div id="ui"><p id="hint" role="status">Bẻ một mảnh trăng rồi thả xuống hồ</p><div id="bar"></div></div>
+<script type="module">
+import * as L from './lib.js';
+const { THREE, clamp, smooth, mix, rnd, col, TAN_V, small } = L;
+const CAM_Y = 1.7, FAR_D = 26, NEAR_D = 6, MOON = [0, .205], H = () => 0;
+const moon = { value: new THREE.Vector3(...MOON, .07) }, bite = { value: new THREE.Vector4(0, 0, .6, 0) };
+const rip = { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 9, 0)) };
+const st = L.stage({
+  camY: CAM_Y, sun: [0, .5, -.8], focus: 18, dead: .0052, bloom: .7, thr: .8, contrast: .3,
+  uniforms: { uMoon: moon, uBite: bite, uRip: rip },
+  glsl: `uniform vec3 uMoon; uniform vec4 uBite, uRip[6];
+float H(vec2 p){ return 0.; }
+float range(float x,float s,float o){ return texture(uN,vec3(x*s,o,.5)).r*.62+texture(uN,vec3(x*s*2.7,o+.3,.2)).r*.26+texture(uN,vec3(x*s*7.1,o+.6,.7)).r*.12; }
+// Sky for a view direction (x, y over distance); the lake reflects the same function.
+vec3 skyc(vec2 p){
+  vec3 c=mix(${col('#41639c')},${col('#142a63')},smoothstep(0.,.14,p.y)); c=mix(c,${col('#060b28')},smoothstep(.1,.36,p.y));
+  float w=texture(uN,vec3(p.x*1.1+p.y*.8,p.y*1.6-p.x*.5,.45)).r; c+=${col('#5a3f96')}*smoothstep(.5,.85,w)*.22*smoothstep(.02,.2,p.y);
+  c+=stars(p*1.9)*smoothstep(.03,.2,p.y)*1.5;
+  vec2 q=(p-uMoon.xy)/uMoon.z; float r=length(q);
+  float face=texture(uN,vec3(q*.17+.2,.35)).r*.6+texture(uN,vec3(q*.42,.8)).g*.4; vec3 m=mix(vec3(.50,.50,.52),vec3(1.12,1.09,.98),smoothstep(.25,.75,face));
+  float hole=uBite.w*smoothstep(uBite.z+.05,uBite.z-.05,length(q-uBite.xy)+(face-.5)*.25);
+  c+=vec3(.42,.58,1.)*(exp(-r*1.1)*.45+exp(-r*.34)*.10); c=mix(c,mix(m,c*.35,hole),smoothstep(1.03,.97,r));
+  float a=.052+.062*range(p.x,.55,.1), b=.018+.062*range(p.x,.95,.6);
+  c=mix(c,mix(${col('#3d5a92')},${col('#22386f')},smoothstep(0.,a,p.y)),smoothstep(a+.0022,a-.0022,p.y));
+  c=mix(c,mix(${col('#263c70')},${col('#0c1838')},smoothstep(0.,b,p.y)),smoothstep(b+.0018,b-.0018,p.y));
+  return c+${col('#7f9fd6')}*.30*exp(-max(p.y,0.)*70.); }`,
+});
+st.sky(`void main(){ gl_FragColor=vec4(skyc(vec2((vUv.x*2.-1.)*uAspect,vUv.y*2.-1.)*TANV),1.); }`);
+L.ground(st, `void main(){
+  vec3 v=vP-vec3(0.,CAMY,0.); float d=length(v); v/=d; vec2 p=vP.xz;
+  vec2 n=vec2(texture(uN,vec3(p*.11+uT*vec2(.011,.017),uT*.02)).r,texture(uN,vec3(p*.11+.37-uT*vec2(.013,.009),uT*.017)).r)-.5;
+  n+=(vec2(texture(uN,vec3(p*.46-uT*.03,.2)).r,texture(uN,vec3(p*.46+uT*.027,.7)).r)-.5)*.5; n*=.085/(1.+d*.012);
+  for(int i=0;i<6;i++){ vec2 q=p-uRip[i].xy; float r=length(q)+.001, k=r-uRip[i].z*2.1; n+=q/r*sin(k*8.)*exp(-k*k*1.4)*uRip[i].w*.3; }
+  vec3 N=normalize(vec3(n.x,1.,n.y)), R=reflect(v,N); R.y=sqrt(R.y*R.y+.0006);
+  float f=.06+.94*pow(1.-max(dot(-v,N),0.),3.);
+  vec3 c=mix(${col('#04122c')},skyc(R.xy/max(-R.z,.05)),f*.92);
+  gl_FragColor=vec4(c,1.); }`, { nx: 2, ny: 60, d0: 2, d1: 420 });
+
+/* reeds frame both edges */
+L.scatter(st, L.blade(6), small ? 300 : 520, 3.9, 5.6, 1, st.mat(`attribute vec4 a; varying float vT; void main(){ float d=a.y,t=position.y,e=sign(a.x)*(1.06-pow(abs(a.x),1.7)*.62); vec3 b=vec3(e*d*TANV*uAspect*1.02,0.,-d);
+  float h=mix(.45,1.5,a.z*a.z)*(.4+.6*smoothstep(.45,1.,abs(e))); vec2 w=wind(b.xz*3.); b.x+=position.x*.016*(1.-t*.8)+((a.w-.5)*.5+w.x*.5)*t*t*h; b.y+=h*t; vT=t; gl_Position=projectionMatrix*viewMatrix*vec4(b,1.); }`,
+  `varying float vT; void main(){ gl_FragColor=vec4(mix(${col('#030a1a')},${col('#24406b')},vT*vT),1.); }`, {}, { side: THREE.DoubleSide }));
+L.fireflies(st, small ? 46 : 80, { value: 1 }, { d0: 4.5, d1: 14, y0: .25, y1: 1.5 });
+
+/* glowing fish, flat on the water */
+const fishes = L.pool(st, new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), st.mat(`attribute vec4 tone; varying vec2 vQ; varying vec4 vT; void main(){ vQ=position.xz; vT=tone; vec4 w=instanceMatrix*vec4(position,1.); w.y+=(instanceMatrix[3].z-w.z)*.6; gl_Position=projectionMatrix*viewMatrix*w; }`, // tipped towards the eye, or the fish would look flat
+  `varying vec2 vQ; varying vec4 vT; void main(){ vec2 q=vQ*1.35; q.y+=sin(q.x*2.4-uT*8.+vT.a*40.)*.13*smoothstep(.7,-1.,q.x);
+   float b=length((q-vec2(.16,0.))/vec2(.66,.24-.09*smoothstep(.3,-.5,q.x))), t=smoothstep(.05,.0,abs(q.y)-(-.34-q.x)*.5)*smoothstep(-.9,-.8,q.x-abs(q.y)*.6)*step(q.x,-.34); float core=max(smoothstep(1.,.75,b),t);
+   gl_FragColor=vec4(vT.rgb*(core*.62+exp(-b*b*.5)*.26*smoothstep(1.3,.6,length(vQ)))*smoothstep(0.,.5,vT.a),1.); }`, {}, { transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }), 140, { tone: 4 });
+fishes.renderOrder = 2;
+const TONES = [[.35, .95, 1], [1, .78, .32], [.55, .75, 1], [1, .55, .62], [.5, 1, .72]];
+const schools = [];
+const spot = () => { const d = 7 + rnd() * 13; return { x: (rnd() * 2 - 1) * d * TAN_V * st.aspect * .85, z: -d }; };
+const addSchool = (x, z, n = 8) => {
+  schools.push({ x, z, a: rnd() * 6.28, to: spot(), wait: 8, s: 1, gone: 0, tone: TONES[schools.length % TONES.length], fish: Array.from({ length: n }, () => ({ x, z, vx: (rnd() - .5) * 5, vz: (rnd() - .5) * 4, ox: (rnd() - .5) * 2.8, oz: (rnd() - .5) * 3, k: .26 + rnd() * .16, ph: rnd(), s: 0 })) });
+  const here = schools.filter(s => !s.gone); if (here.length > 12) here[0].gone = .01;
+};
+
+/* the broken-off piece */
+const rock = new THREE.IcosahedronGeometry(1, 5), shard = new THREE.Mesh(rock, st.mat(`varying vec3 vO,vN2; void main(){ float n=texture(uN,position*.3).r; vO=position; vec3 p=position*(.75+.5*n)*vec3(1.,.82,.62); vN2=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
+  `varying vec3 vO,vN2; void main(){ float f=texture(uN,vO*.42).g*.5+texture(uN,vO*.21).r*.5; gl_FragColor=vec4(mix(vec3(.75,.74,.70),vec3(1.7,1.64,1.4),smoothstep(.25,.7,f))*(.75+.35*vN2.y),1.); }`));
+st.add(shard); const halo = L.glows(st, 1), sp = L.sparks(st, 260);
+halo.material.depthTest = false;
+const s = { state: 'none', x: 0, y: 0, z: -FAR_D, vy: 0, k: 0, age: 0 };
+const toMoon = () => { const d = FAR_D; return { x: (MOON[0] + bite.value.x * moon.value.z) * d, y: CAM_Y + (MOON[1] + bite.value.y * moon.value.z) * d, z: -d }; };
+const onMoon = (x, y) => Math.hypot(x * st.aspect * TAN_V - MOON[0], y * TAN_V - MOON[1]) < moon.value.z * 1.35;
+const g = L.gesture({
+  can: (x, y) => s.state === 'none' && onMoon(x, y),
+  down(g) { const qx = (g.nx * st.aspect * TAN_V - MOON[0]) / moon.value.z, qy = (g.ny * TAN_V - MOON[1]) / moon.value.z, l = Math.max(1, Math.hypot(qx, qy) / .72); bite.value.set(qx / l, qy / l, .52, 0); g.pull = 0; g.x0 = g.nx; g.y0 = g.ny; s.state = 'drag'; s.k = 0; },
+  up(g) { const t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D, -9); if (t.hit && g.pull > .2) { s.state = 'fall'; s.vy = 0; L.hint.classList.add('off'); } else { s.state = 'back'; s.age = 0; s.from = { ...s }; } },
+  auto(g) { const d = 8 + Math.random() * 8; g.play([[0, MOON[1] / TAN_V], [(Math.random() - .5) * 1.1, -CAM_Y / d / TAN_V]], 1.5); },
+});
+let rings = 0; const ringAt = (x, z, w) => rip.value[rings++ % 6].set(x, z, 0, w);
+const step = dt => {
+  for (const r of rip.value) { r.z += dt; r.w *= Math.exp(-dt * .9); }
+  if (s.state === 'drag' && g.on) {
+    g.pull = Math.max(g.pull, Math.hypot((g.sx - g.x0) * st.aspect, g.sy - g.y0)); const out = smooth(.02, .2, g.pull), t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D, -9);
+    Object.assign(s, { x: t.x, y: t.y + (t.hit ? .95 : .95 * out) * out + Math.sin(st.time * 2.2) * .05, z: t.z, k: out }); bite.value.w = Math.max(bite.value.w, out);
+    if (rnd() < dt * 30 * out) sp.spawn({ x: s.x + (rnd() - .5) * .4, y: s.y - .1, z: s.z, vx: (rnd() - .5) * .4, vy: -.2 - rnd() * .5, g: .3, life: .9, size: .05 + s.z * -.004, tone: [1, .95, .75] });
+  } else if (s.state === 'fall') {
+    s.vy -= 10 * dt; s.y += s.vy * dt;
+    if (s.y < -.1) { s.state = 'none'; s.k = 0; ringAt(s.x, s.z, 1); ringAt(s.x, s.z, .6); rip.value[(rings - 1) % 6].z = -.5; addSchool(s.x, s.z); sp.burst(46, s.x, .05, s.z, 2.6, { g: 6, life: 1.1, size: .1, tone: [.8, .95, 1] }); }
+  } else if (s.state === 'back') { const t = smooth(0, .8, s.age += dt), m = toMoon(); for (const k of 'xyz') s[k] = mix(s.from[k], m[k], t); s.k = s.from.k * (1 - smooth(.6, 1, t)); if (t >= 1) { s.state = 'none'; s.k = 0; } }
+  if (s.state !== 'drag') bite.value.w = Math.max(0, bite.value.w - dt * (s.state === 'none' ? .28 : 0));
+  for (let i = schools.length; i--;) {
+    const c = schools[i]; if (c.gone && (c.gone += dt) > 3) { schools.splice(i, 1); continue; }
+    const dx = c.to.x - c.x, dz = c.to.z - c.z; if (Math.hypot(dx, dz) < .8 || (c.wait -= dt) < 0) { c.to = spot(); c.wait = 9; }
+    let da = Math.atan2(dz, dx) - c.a; da = Math.atan2(Math.sin(da), Math.cos(da)); c.a += clamp(da, -1, 1) * dt * 1.1; c.x += Math.cos(c.a) * dt * .95; c.z += Math.sin(c.a) * dt * .95;
+    for (const f of c.fish) {
+      const tx = c.x + f.ox + Math.sin(st.time * .7 + f.ph * 9) * .35, tz = c.z + f.oz + Math.cos(st.time * .6 + f.ph * 7) * .3;
+      f.vx += ((tx - f.x) * 2.2 - f.vx * 1.9) * dt; f.vz += ((tz - f.z) * 2.2 - f.vz * 1.9) * dt; f.x += f.vx * dt; f.z += f.vz * dt; f.s = clamp(f.s + dt * (c.gone ? -.5 : 1.4));
+    }
+  }
+};
+[[-1.2, -11], [1.6, -15]].forEach(p => addSchool(...p, 5));
+st.run(dt => {
+  g.update(dt); step(dt); sp.update(dt); moon.value.z = mix(.066, .085, smooth(.5, 1.5, st.aspect));
+  shard.visible = s.k > .01; shard.position.set(s.x, s.y, s.z); shard.scale.setScalar(Math.max(.001, .36 * s.k)); shard.rotation.set(st.time * .7, st.time * .9, 0);
+  halo.reset(); halo.put(s.x, s.y, s.z + .1, 0, 0, 0, 1.7 * s.k, undefined, undefined, { tone: [1, .95, .8, .75 * s.k] }); halo.flush();
+  fishes.reset(); for (const c of schools) for (const f of c.fish) fishes.put(f.x, .015, f.z, Math.atan2(-f.vz, f.vx), 0, 0, f.k * 1.6 * f.s, 1, f.k * 1.6 * f.s, { tone: [...c.tone, .5 + f.ph * .5] }); fishes.flush();
+});
+</script>
+</body>
+</html>

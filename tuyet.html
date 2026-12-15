@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Tuyết hoá gấu</title>
+<meta name="claude:search" content="An interactive snowy mountain in the browser. You roll a snowball down the slope; it grows, leaves a trail, and when it stops it shakes itself into a polar bear. Snow-dusted pines, falling flakes and pale winter light. A WebGL toy, sister to the cloud-sheep meadow.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<style>:root{--bg:linear-gradient(#6f9fe6,#ffe4d6 38%,#dbe7fb 39%,#fffaf4)}</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="button" aria-label="Sườn núi tuyết. Nhấn Enter hoặc phím cách để lăn một nắm tuyết xuống thành gấu trắng."></canvas>
+<div id="ui"><p id="hint" role="status">Đặt tay lên đỉnh dốc rồi lăn nắm tuyết xuống</p><div id="bar"></div></div>
+<script type="module">
+import * as L from './lib.js';
+const { THREE, clamp, smooth, mix, rnd, col, rgb, TAN_V, small, ball, merge, pool } = L;
+const CAM_Y = 2.3, FAR_D = 38, NEAR_D = 7, MAX = 14;
+// Terrain height. Keep in step with H() in GLSL below.
+const H = (x, z) => { const d = -z, o = Math.max(d - 40, 0); return 6 * smooth(7, 41, d) + .35 * Math.sin(x * .28 + .6) * Math.sin(d * .22 + 1) * smooth(4, 14, d) + .12 * Math.sin(x * .8 + d * .5) - .03 * o * o; };
+const rtTrail = L.target(1024, 704), rtTree = L.target(1024, 704);
+const st = L.stage({
+  camY: CAM_Y, sun: [-.72, .5, .3], focus: 16, contrast: .18, sat: 1.12, uniforms: { uTrail: { value: rtTrail.texture }, uTree: { value: rtTree.texture } },
+  glsl: `uniform sampler2D uTrail,uTree;
+float H(vec2 p){ float d=-p.y,o=max(d-40.,0.); return 6.*smoothstep(7.,41.,d)+.35*sin(p.x*.28+.6)*sin(d*.22+1.)*smoothstep(4.,14.,d)+.12*sin(p.x*.8+d*.5)-.03*o*o; }
+float snowH(vec2 p){ return H(p)+.16*texture(uN,vec3(p*.12,.3)).r+.05*texture(uN,vec3(p*.5,.6)).r-.30*texture2D(uTrail,maskUv(p)).r; }`,
+});
+st.sky(`void main(){ float e=vUv.y*2.-1.; vec2 p=vec2((vUv.x*2.-1.)*uAspect,e); vec3 c=mix(${col('#ffe4d6')},${col('#bcd3f6')},smoothstep(.1,.5,e)); c=mix(c,${col('#6f9fe6')},smoothstep(.35,1.,e));
+  float w=texture(uN,vec3(p.x*.2-uT*.001,p.y*.8,.62)).r*.6+texture(uN,vec3(p.x*.55-uT*.002,p.y*1.9,.2)).r*.4; gl_FragColor=vec4(mix(c,${col('#fff7f2')},smoothstep(.45,.8,w)*.65),1.); }`);
+L.hills(st, 240, 360, u => .155 + .05 * Math.exp(-((u + .09) ** 2) * 70) + .035 * Math.exp(-((u - .2) ** 2) * 90) + .012 * Math.sin(u * 15), 62, '#7f9fd6', '#fdf3ee', .25);
+L.hills(st, 120, 180, u => .105 + .03 * u + .008 * Math.sin(u * 17 + 1), 16, '#5f80bd', '#b9cdf0', .5);
+L.ground(st, `void main(){ vec2 p=vP.xz; float d=-p.y,e=.06+d*.004,h=snowH(p); vec3 N=normalize(vec3(-(snowH(p+vec2(e,0.))-h)/e,1.,-(snowH(p+vec2(0.,e))-h)/e));
+  float l=smoothstep(-.1,.85,dot(N,SUN)), t=texture2D(uTrail,maskUv(p)).r, m=min(texture2D(uMask,maskUv(p)).r+texture2D(uTree,maskUv(p)).r,1.);
+  vec3 c=mix(${col('#86a5e2')},${col('#fffaf4')},l); c=mix(c,c*${col('#a9c0f0')},m*.75); c*=1.-.10*t;
+  vec2 g=floor(p*26.); float s=hash(g); c+=step(.988,s)*pow(.5+.5*sin(uT*1.5+s*700.),6.)*.9*smoothstep(20.,5.,d)*(1.-m);
+  gl_FragColor=vec4(mix(c,${col('#d5e2fa')},smoothstep(22.,46.,d)*.35),1.); }`, { nx: 90, ny: 140 });
+
+/* trail and tree shadows are painted into maps, one soft blob at a time */
+const blob = { value: new THREE.Vector4() };
+const dab = st.pass(`uniform vec4 uBlob; void main(){ vec2 q=vec2((vUv.x-.5)*64.,-vUv.y*44.)-uBlob.xy; gl_FragColor=vec4(smoothstep(1.,.45,length(q)/uBlob.z)*uBlob.w); }`, { uBlob: blob }, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+const fade = st.pass(`void main(){ gl_FragColor=vec4(0.,0.,0.,.985); }`, {}, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcAlphaFactor });
+const dabs = [];
+let fadeIn = 1; st.before.push(dt => { for (const [x, z, r, s, t] of dabs.splice(0)) { blob.value.set(x, z, r, s); dab(t); } if ((fadeIn -= dt) < 0) { fadeIn = 1; fade(rtTrail); } });
+
+/* pines */
+const cone = (y, r, h) => new THREE.ConeGeometry(r, h, 11).translate(0, y, 0);
+const pines = pool(st, merge([[new THREE.CylinderGeometry(.09, .12, .7, 7).translate(0, .25, 0), '#4b3527'], [cone(.95, .82, 1.1), '#1f4a3c'], [cone(1.5, .66, 1), '#22513f'], [cone(2.02, .48, .9), '#275a45'], [cone(2.5, .3, .75), '#2d634b']]),
+  st.mat(`attribute vec3 color; varying vec3 vN2,vC,vO; void main(){ vN2=normalize(mat3(instanceMatrix)*normal); vC=color; vO=position+instanceMatrix[3].xyz; vec3 p=position; p+=normal*(texture(uN,vO*.9).g-.5)*.22*step(.5,p.y); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(p,1.); }`,
+  `varying vec3 vN2,vC,vO; void main(){ vec3 n=normalize(vN2); float l=dot(n,SUN)*.5+.5, s=smoothstep(.42,.62,texture(uN,vO*.75).g*.55+n.y*.5+.12)*step(.02,vC.g-vC.r); vec3 c=mix(vC*1.1,vec3(1.,.99,.97),s); gl_FragColor=vec4(c*mix(${col('#7f97d2')},vec3(1.08,1.04,1.),smoothstep(.25,.9,l)),1.); }`), 110);
+for (let i = 0, n = 0; i < 900 && n < 105; i++) {
+  const d = 13 + 26 * Math.sqrt(rnd()), x = (rnd() * 2 - 1) * d * .85, near = d < 22; if (Math.abs(x) < d * (near ? .14 : .085)) continue;
+  const k = (.75 + rnd() * .6) * (near ? .9 : 1.15); pines.put(x, H(x, -d) - .1, -d, rnd() * 6, 0, 0, k); n++; dabs.push([x + .75 * k, -d - .3 * k, 1.5 * k, .7, rtTree], [x, -d, .9 * k, .8, rtTree]);
+}
+pines.flush();
+L.scatter(st, L.quad, small ? 500 : 900, 3, 30, 1, st.mat(`attribute vec4 a; varying vec2 vQ; void main(){ float d=a.y,f=fract(a.z-uT*(.05+.05*a.w)); vec3 p=vec3(a.x*(d*TANV*uAspect*1.1+.5)+sin(uT*.5+a.w*40.)*.35,CAMY+(f*2.-1.)*d*TANV*1.15,-d);
+  vQ=position.xy; vec4 c=viewMatrix*vec4(p,1.); c.xy+=position.xy*(.018+.022*a.w)*(1.+d*.03); gl_Position=projectionMatrix*c; }`, `varying vec2 vQ; void main(){ gl_FragColor=vec4(1.,1.,1.,smoothstep(1.,.2,length(vQ))*.85); }`, {}, { transparent: true, depthWrite: false })).renderOrder = 7;
+
+/* rolling balls */
+const ballGeo = new THREE.IcosahedronGeometry(1, 9), ballMat = st.mat(`varying vec3 vO,vN2; void main(){ float n=texture(uN,position*.35).g; vO=position; vN2=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position*(.9+.2*n),1.); }`,
+  `varying vec3 vO,vN2; void main(){ float f=texture(uN,vO*.35).g; vec3 n=normalize(vN2+(vec3(texture(uN,vO*.9).r,texture(uN,vO*.9+.4).r,texture(uN,vO*.9+.7).r)-.5)*.9); float l=smoothstep(-.35,.8,dot(n,SUN)); gl_FragColor=vec4(mix(${col('#7d9bdc')},${col('#fffaf5')},l)*mix(.80,1.04,f),1.); }`);
+const balls = Array.from({ length: 5 }, () => { const m = st.add(new THREE.Mesh(ballGeo, ballMat)); m.visible = false; return m; });
+const rolling = [], bears = [], dust = L.sparks(st, 300, false), AX = new THREE.Vector3(), DQ = new THREE.Quaternion();
+const roll = (b, x, z) => {
+  const dx = x - b.x, dz = z - b.z, l = Math.hypot(dx, dz); if (l < 1e-4) return; b.x = x; b.z = z; b.way += l; b.r = Math.min(.92, .16 + .05 * b.way);
+  b.q.premultiply(DQ.setFromAxisAngle(AX.set(dz / l, 0, -dx / l), l / b.r)); b.since += l;
+  if (b.since > .12) { b.since = 0; dabs.push([x, z, b.r * .85, Math.min(1, .35 + b.r), rtTrail]); if (rnd() < .5) dust.spawn({ x: x + (rnd() - .5) * b.r, y: b.y + .05, z, vx: (rnd() - .5), vy: .6 + rnd(), g: 4, life: .6, size: .05 + b.r * .08, tone: [1, 1, 1] }); }
+};
+const settle = b => {
+  dust.burst(b.way > 4 ? 46 : 18, b.x, b.y + b.r, b.z, 2.2, { g: 5, life: .9, size: .13, tone: [1, 1, 1] }); if (b.way <= 4) return; // too small: it just crumbles
+  bears.push({ x: b.x, z: b.z, r: b.r, k: clamp(b.r * 1.02, .42, .85), morph: 0, age: 0, seed: rnd() * 9, yaw: (b.x > 0 ? Math.PI : 0) + (rnd() - .5) * .8, tx: null, wait: 2 + rnd() * 4, gone: 0, sit: 0 });
+  if (bears.filter(o => !o.gone).length > MAX) bears.find(o => !o.gone).gone = .01; L.hint.classList.add('off');
+};
+const g = L.gesture({
+  can: (x, y) => !balls.every(m => m.visible) && st.aim(x, y, H, NEAR_D, FAR_D, .3).hit,
+  down(g) { const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); rolling.push(g.b = { x: t.x, y: t.y, z: t.z, r: .16, way: 0, since: 0, vx: 0, vz: 0, q: new THREE.Quaternion(), held: true, age: 0, m: balls.find(m => !m.visible) }); g.b.m.visible = true; },
+  up(g) { g.b.held = false; },
+  auto(g) { const x = (Math.random() - .5) * .9; g.play([[x, .16], [x * .6 + (Math.random() - .5) * .5, -.05], [(Math.random() - .5) * .9, -.32 - Math.random() * .25]], 1.9); },
+});
+const step = dt => {
+  for (let i = rolling.length; i--;) {
+    const b = rolling[i], ox = b.x, oz = b.z;
+    if (b.held) { const t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D); if (t.hit) { roll(b, t.x, t.z); const k = Math.min(1, dt * 10); b.vx += (clamp((b.x - ox) / dt, -7, 7) - b.vx) * k; b.vz += (clamp((b.z - oz) / dt, -7, 7) - b.vz) * k; } }
+    else { // let go: it keeps rolling, pulled by the slope
+      b.age += dt; const e = .3; b.vx -= (H(b.x + e, b.z) - H(b.x - e, b.z)) / (2 * e) * 7 * dt; b.vz -= (H(b.x, b.z + e) - H(b.x, b.z - e)) / (2 * e) * 7 * dt; const f = Math.exp(-dt * (1.1 + b.age * .8)); b.vx *= f; b.vz *= f;
+      roll(b, b.x + b.vx * dt, Math.min(-NEAR_D, b.z + b.vz * dt));
+      if (Math.hypot(b.vx, b.vz) < .4 || b.age > 3 || b.z >= -NEAR_D || b.way <= 1) { b.m.visible = false; rolling.splice(i, 1); settle(b); continue; }
+    }
+    b.y = H(b.x, b.z); b.m.position.set(b.x, b.y + b.r * .72, b.z); b.m.scale.setScalar(b.r); b.m.quaternion.copy(b.q);
+  }
+  for (let i = bears.length; i--;) {
+    const s = bears[i]; s.age += dt; if (s.gone && (s.gone += dt) > 1) { bears.splice(i, 1); continue; }
+    const t = clamp((s.age - .45) / .9); s.morph = t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(2, -8 * t) * Math.cos(t * 8);
+    if (t >= 1) {
+      if (s.tx === null && (s.wait -= dt) < 0) { s.tx = s.x + (rnd() < .5 ? -1 : 1) * (1 + rnd() * 1.5); s.tz = clamp(s.z + (rnd() - .5) * 1.4, -36, -NEAR_D - 1); s.wait = 4 + rnd() * 9; }
+      if (s.tx !== null) { const dx = s.tx - s.x, dz = s.tz - s.z, l = Math.hypot(dx, dz); let a = Math.atan2(-dz, dx) - s.yaw; a = Math.atan2(Math.sin(a), Math.cos(a)); s.yaw += clamp(a, -1, 1) * dt * 1.2; if (Math.abs(a) < .5) { s.x += dx / l * dt * .4; s.z += dz / l * dt * .4; if (rnd() < dt * 3) dabs.push([s.x, s.z, .22 * s.k, .5, rtTrail]); } if (l < .15) s.tx = null; }
+      for (const o of bears) if (o !== s) { const dx = s.x - o.x, dz = s.z - o.z, l = Math.hypot(dx, dz) || .01, m = 2.1 * Math.max(s.k, o.k); if (l < m) { s.x += dx / l * (m - l) * dt * 2; s.z += dz / l * (m - l) * dt * 2; } }
+    }
+  }
+};
+/* bears */
+const CREAM = '#f8f2e8', body = L.solid(st), wool = L.woolly(st, 40, 3), COAT = rgb('#fffaf2').map(v => v * 1.3);
+const head = pool(st, merge([[ball(0, 0, 0, .3, .27, .27), CREAM], [ball(.27, -.07, 0, .2, .125, .14), '#fbf4e6'], [ball(.45, -.02, 0, .05, .045, .06), '#1a1517'], [ball(-.06, .24, .17, .07, .085, .085), '#e6d8c0'], [ball(-.06, .24, -.17, .07, .085, .085), '#e6d8c0'],
+  [ball(.24, .07, .125, .03, .034, .026), '#120e10'], [ball(.24, .07, -.125, .03, .034, .026), '#120e10']]), body, 20);
+const legs = [1, -1].map(s => pool(st, merge([[-.58, .25 * s], [.56, -.25 * s]].map(([x, z]) => [new THREE.CylinderGeometry(.25, .22, .62, 12).translate(x, -.31, z), '#e9e2d8'])), body, 20)); // diagonal pairs, so they can walk
+st.run(dt => {
+  g.update(dt); step(dt); dust.update(dt); wool.reset(); head.reset(); legs.forEach(l => l.reset());
+  for (const s of bears) {
+    const m = s.morph, k = s.k * (s.gone ? 1 - smooth(0, 1, s.gone) : 1), walk = s.tx !== null && m >= 1 ? 1 : 0, w = Math.sin(st.time * 4.2 + s.seed), shake = s.age > 1.1 && s.age < 2 ? Math.sin(s.age * 42) * .14 * smooth(2, 1.5, s.age) : 0;
+    const y = H(s.x, s.z), cy = y + mix(s.r * .75, .82 * k, m) + walk * Math.abs(w) * .03 * k, yaw = s.yaw + shake, c = Math.cos(yaw), n = -Math.sin(yaw), o = { morph: Math.max(m, .55), seed: s.seed, size: k * .9, coat: COAT, puff: 1 };
+    wool.put(s.x, cy, s.z, yaw, 0, mix(s.r, 1.08 * k, m), mix(s.r, .64 * k, m), mix(s.r, .6 * k, m), o);
+    if (m > .2) wool.put(s.x + c * .62 * k * m, cy + .10 * k, s.z + n * .62 * k * m, yaw, .2, .64 * k * m, .5 * k * m, .47 * k * m, { ...o, seed: s.seed + 2, size: k * .3 });
+    const hs = k * clamp((m - .3) / .7, 0, 1.2) * 1.32, look = Math.sin(st.time * .5 + s.seed * 4) * .35 * (1 - walk), hx = 1.3 * k * m;
+    if (hs > .01) head.put(s.x + c * hx, cy + (.3 + .05 * Math.sin(st.time * .8 + s.seed)) * k, s.z + n * hx, yaw + look + shake, -.12, 0, hs);
+    if (m > .1) legs.forEach((l, i) => l.put(s.x, cy - .22 * k, s.z, yaw, walk * w * .16 * (i ? 1 : -1), 0, k * clamp(m)));
+  }
+  wool.flush(); head.flush(); legs.forEach(l => l.flush());
+});
+// shake out one bear to start with
+bears.push({ x: 1.1, z: -19, r: .7, k: .66, morph: 1, age: 9, seed: 3, yaw: 2.9, tx: null, wait: 3, gone: 0 });
+</script>
+</body>
+</html>

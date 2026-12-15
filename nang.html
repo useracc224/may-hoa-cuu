@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Nắng thắp đèn</title>
+<meta name="claude:search" content="An interactive hillside village at sunset in the browser. You pull a ribbon of light out of the sun and sweep it over the houses; each one it touches lights its windows and sends up a paper sky lantern as night falls. A WebGL toy, sister to the cloud-sheep meadow.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<style>:root{--bg:linear-gradient(#3f4a9c,#f47c6c 36%,#ffc06a 43%,#1c3018 44%,#2c4d24)}</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="button" aria-label="Ngôi làng lúc hoàng hôn. Nhấn Enter hoặc phím cách để kéo một vệt nắng qua các mái nhà."></canvas>
+<div id="ui"><p id="hint" role="status">Kéo một vệt nắng xuống làng</p><div id="bar"></div></div>
+<script type="module">
+import * as L from './lib.js';
+const { THREE, clamp, smooth, mix, rnd, col, rgb, TAN_V, merge, pool } = L;
+const CAM_Y = 3.4;
+const H = (x, z) => { const d = -z, r = smooth(8, 40, d), o = Math.max(d - 40, 0); return 5 * r + .8 * Math.tanh(x / 10) * r + .22 * Math.sin(x * .3 + 1) * Math.sin(d * .25) - .035 * o * o; };
+const night = { value: 0 }, sun = { value: new THREE.Vector2(.0, .15) };
+const st = L.stage({
+  camY: CAM_Y, sun: [-.1, .42, -.75], focus: 19, dead: .003, bloom: 1, thr: .75, contrast: .26, sat: 1.12, uniforms: { uNight: night, uSol: sun },
+  glsl: `uniform float uNight; uniform vec2 uSol;
+float H(vec2 p){ float d=-p.y,r=smoothstep(8.,40.,d),o=max(d-40.,0.); return 5.*r+.8*tanh(p.x/10.)*r+.22*sin(p.x*.3+1.)*sin(d*.25)-.035*o*o; }`,
+  post: `gl_FragColor.rgb*=mix(vec3(1.02,.74,.62),vec3(.17,.23,.46),uNight);`,
+});
+st.sky(`void main(){ vec2 p=vec2((vUv.x*2.-1.)*uAspect,vUv.y*2.-1.)*TANV; float e=p.y;
+  vec3 a=mix(${col('#ffc06a')},${col('#f47c6c')},smoothstep(.04,.16,e)); a=mix(a,${col('#8f62b4')},smoothstep(.12,.26,e)); a=mix(a,${col('#3f4a9c')},smoothstep(.22,.37,e));
+  vec3 b=mix(${col('#4a4f8f')},${col('#1a2560')},smoothstep(.03,.2,e)); b=mix(b,${col('#0a1238')},smoothstep(.15,.37,e)); vec3 c=mix(a,b,uNight);
+  float w=texture(uN,vec3(p.x*.7-uT*.0012,p.y*3.2,.4)).r*.6+texture(uN,vec3(p.x*1.8-uT*.002,p.y*8.,.8)).r*.4; c=mix(c,mix(${col('#ffb38a')},${col('#3a3f7c')},uNight),smoothstep(.48,.78,w)*.6*smoothstep(.36,.1,e));
+  c+=stars(p*1.9)*smoothstep(.45,1.,uNight)*smoothstep(.06,.2,e)*1.4;
+  float r=length(p-uSol), k=1.-.75*uNight; c+=vec3(1.,.55,.22)*(exp(-r*22.)*.7+exp(-r*6.)*.35)*k; c=mix(c,vec3(2.1,1.35,.6),smoothstep(.036,.032,r)); gl_FragColor=vec4(c,1.); }`);
+L.hills(st, 230, 330, u => .086 + .018 * Math.sin(u * 8 + 2) + .01 * Math.sin(u * 21), 24, '#5a4a86', '#c07a8a');
+L.hills(st, 105, 160, u => .066 - .04 * u * Math.exp(-u * u * 4) + .006 * Math.sin(u * 15), 10, '#39325f', '#7a5580');
+L.ground(st, `void main(){ gl_FragColor=vec4(mix(${col('#1c3018')},${col('#3a5a28')},texture(uN,vec3(vP.xz*.3,.1)).r)*(1.-.55*min(texture2D(uMask,maskUv(vP.xz)).r,1.)),1.); }`);
+L.grass(st, { root: '#0c1a10', mid: '#2c4d24', tipA: '#5b7a34', tipB: '#b8b25e', glint: '#ffc27a', far: 170000 });
+
+/* village */
+const win = (x, y, z, w, h, ry) => [new THREE.PlaneGeometry(w, h).translate(x, y, 0).rotateY(0).translate(0, 0, z).rotateY(ry), '#ffffff'];
+const houseGeo = merge([[new THREE.BoxGeometry(1.5, 1.1, 1.15).translate(0, .4, 0), '#f3e3cc'], [new THREE.ConeGeometry(1.28, .8, 4).rotateY(Math.PI / 4).scale(1, 1, .84).translate(0, 1.33, 0), '#b4543c'], [new THREE.BoxGeometry(.2, .6, .2).translate(.42, 1.5, -.1), '#8d5a4a'],
+  [new THREE.BoxGeometry(.3, .58, .04).translate(0, .22, .58), '#6b4030'], [new THREE.BoxGeometry(.42, .46, .03).translate(-.46, .5, .575), '#7a5140'], [new THREE.BoxGeometry(.42, .46, .03).translate(.46, .5, .575), '#7a5140']]);
+const winGeo = merge([win(-.46, .5, .6, .3, .34, 0), win(.46, .5, .6, .3, .34, 0), win(0, .5, .76, .34, .34, Math.PI / 2), win(0, .5, .76, .34, .34, -Math.PI / 2), win(0, .44, .61, .12, .12, 0)]);
+const houses = pool(st, houseGeo, st.mat(`attribute vec3 color; attribute vec4 lit; varying vec3 vN2,vC; varying float vL,vY; void main(){ vN2=normalize(mat3(instanceMatrix)*normal); vC=color*mix(vec3(1.),lit.rgb,step(.3,normal.y)*step(normal.y,.95)); vL=lit.a; vY=position.y; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
+  `varying vec3 vN2,vC; varying float vL,vY; void main(){ vec3 n=normalize(vN2); float l=dot(n,SUN)*.5+.5; vec3 c=vC*mix(vec3(.62,.58,.82),vec3(1.5,1.1,.8),smoothstep(.3,.95,l)); c+=vC*vec3(1.6,.75,.2)*vL*smoothstep(.1,1.,n.z)*smoothstep(1.1,.2,vY)*(.4+uNight*1.6); gl_FragColor=vec4(c,1.); }`), 130, { lit: 4 });
+const panes = pool(st, winGeo, st.mat(`attribute vec4 lit; varying float vL; varying vec3 vP2; void main(){ vL=lit.a; vP2=position; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
+  `varying float vL; varying vec3 vP2; void main(){ vec3 off=mix(${col('#5b4a63')},${col('#141a36')},uNight); gl_FragColor=vec4(mix(off,vec3(2.3,1.42,.5)*(.92+.08*sin(uT*7.+vP2.x*9.)),vL),1.); }`, {}, { raw: true, side: THREE.DoubleSide }), 130, { lit: 4 });
+const glow = L.glows(st, 240), sp = L.sparks(st, 260);
+const ROOFS = ['#ffffff', '#ffd9b0', '#d9b7c9', '#c9d0e6'].map(rgb), village = [], blob = { value: new THREE.Vector4() };
+const shade = st.pass(`uniform vec4 uBlob; void main(){ vec2 q=(vec2((vUv.x-.5)*64.,-vUv.y*44.)-uBlob.xy)/uBlob.zw; gl_FragColor=vec4(smoothstep(1.25,.6,length(q))*.75,smoothstep(1.1,.75,length(q)),0.,1.); }`, { uBlob: blob }, { transparent: true, blending: THREE.AdditiveBlending });
+[12.5, 16, 19.5, 23.5, 28, 33].forEach((d, i) => { for (let x = -d * .8 + (i % 2) * 1.6; x < d * .8; x += 2.9) { if (rnd() < .2) continue; const hx = x + (rnd() - .5) * .9, hz = -d + (rnd() - .5) * 1.4, y = H(hx, hz) - .05; village.push({ x: hx, y, z: hz, yaw: (rnd() - .5) * .7, k: .82 + rnd() * .3, roof: ROOFS[rnd() * 4 | 0], on: false, lit: 0, next: 0 }); blob.value.set(hx, hz + .15, 1.2, 1.05); shade(st.rtMask); } });
+const visible = () => village.filter(h => Math.abs(st.toScreen(h.x, h.y, h.z)[0]) < .97);
+
+/* sky lanterns */
+const paper = pool(st, new THREE.CylinderGeometry(.24, .17, .52, 12, 1, true), st.mat(`varying vec3 vP2,vN2; void main(){ vP2=position; vN2=normalize(mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
+  `varying vec3 vP2,vN2; void main(){ float t=vP2.y/.52+.5; gl_FragColor=vec4(mix(vec3(2.1,1.15,.36),vec3(1.05,.36,.12),smoothstep(.05,1.,t))*(.75+.35*abs(vN2.z)),1.); }`, {}, { raw: true, side: THREE.DoubleSide }), 90);
+const lanterns = [];
+const release = h => { if (lanterns.length < 88) lanterns.push({ x: h.x + (rnd() - .5) * .5, y: h.y + 1.7, z: h.z + .4, s: 0, v: .45 + rnd() * .3, ph: rnd() * 6, k: .85 + rnd() * .4 }); };
+
+/* the ribbon of light */
+const N = 90, pts = [], ribGeo = new THREE.BufferGeometry(), rp = new Float32Array(N * 2 * 3), ra = new Float32Array(N * 2 * 2), ix = [];
+for (let i = 0; i < N - 1; i++) ix.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+ribGeo.setIndex(ix); ribGeo.setAttribute('position', new THREE.BufferAttribute(rp, 3)); ribGeo.setAttribute('q', new THREE.BufferAttribute(ra, 2));
+const ribbon = st.add(new THREE.Mesh(ribGeo, st.mat(`attribute vec2 q; varying vec2 vQ; void main(){ vQ=q; gl_Position=vec4(position,1.); }`, `varying vec2 vQ; void main(){ float a=1.-abs(vQ.x); gl_FragColor=vec4((vec3(1.,.62,.22)*a*a*.75+vec3(1.2,1.,.65)*pow(a,9.)*1.2)*vQ.y,1.); }`, {}, { raw: true, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })));
+ribbon.renderOrder = 8;
+const drawRibbon = () => {
+  const n = pts.length; ribGeo.setDrawRange(0, Math.max(0, n - 1) * 6);
+  for (let i = 0; i < n; i++) { const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]; let dx = (b.x - a.x) * st.aspect, dy = b.y - a.y; const l = Math.hypot(dx, dy) || 1, w = .035 + .035 * i / n, life = 1 - p.age / 1.5;
+    rp.set([p.x - dy / l * w / st.aspect, p.y + dx / l * w, 0, p.x + dy / l * w / st.aspect, p.y - dx / l * w, 0], i * 6); ra.set([-1, life, 1, life], i * 4); }
+  ribGeo.attributes.position.needsUpdate = ribGeo.attributes.q.needsUpdate = true;
+};
+
+let all = false, set = 0;
+const g = L.gesture({
+  can: (x, y) => !all && Math.hypot(x * st.aspect - sun.value.x / TAN_V, y - sun.value.y / TAN_V) < .2,
+  down() { pts.length = 0; }, up() {},
+  auto(g) { if (all) return reset(); const dark = visible().filter(h => !h.on).sort((a, b) => Math.hypot(a.x, a.z + 20) - Math.hypot(b.x, b.z + 20)).slice(0, 6).sort((a, b) => a.z - b.z); g.play([[sun.value.x / TAN_V / st.aspect, sun.value.y / TAN_V], ...dark.map(h => st.toScreen(h.x, h.y + .5, h.z))], 2.6); },
+});
+const reset = () => { all = false; set = 0; for (const h of village) h.on = false; L.say('Kéo một vệt nắng xuống làng', 8); };
+L.button('Làm lại', reset);
+const step = dt => {
+  for (const p of pts) p.age += dt; while (pts.length && pts[0].age > 1.5) pts.shift();
+  if (g.on) {
+    const e = pts.at(-1); if (!e || Math.hypot((g.sx - e.x) * st.aspect, g.sy - e.y) > .018) { pts.push({ x: g.sx, y: g.sy, age: 0 }); if (pts.length > N) pts.shift(); }
+    for (const h of village) if (!h.on) { const [x, y] = st.toScreen(h.x, h.y + .55 * h.k, h.z); if (Math.hypot((x - g.sx) * st.aspect, y - g.sy) * TAN_V < .8 / -h.z + .012) { h.on = true; h.next = 1 + rnd() * 1.5; sp.burst(16, h.x, h.y + .9, h.z + .7, 1.6, { g: 1.5, life: 1, size: .13, tone: [1, .72, .3] }); } }
+  }
+  const seen = visible(), lit = seen.filter(h => h.on).length / Math.max(1, seen.length);
+  if (!all && lit === 1 && !g.on) { all = true; for (const h of village) if (!h.on) { h.on = true; h.next = 1 + rnd() * 4; } for (const h of seen) h.next = Math.min(h.next, rnd() * 2.5); L.say('Cả làng đã lên đèn', 6); }
+  set += ((all ? 1 : 0) - set) * Math.min(1, dt * .7); night.value += (Math.min(1, lit * .72 + set * .28) - night.value) * Math.min(1, dt * .9); sun.value.y += (mix(mix(.155, .115, lit), -.06, set) - sun.value.y) * Math.min(1, dt * 1.2);
+  for (const h of village) { h.lit += ((h.on ? 1 : 0) - h.lit) * Math.min(1, dt * 5); if (h.on && (h.next -= dt) < 0) { h.next = 8 + rnd() * 10; release(h); } }
+  for (let i = lanterns.length; i--;) { const l = lanterns[i]; l.s = Math.min(1, l.s + dt * 1.2); l.y += l.v * dt * l.s; l.x += (Math.sin(st.time * .4 + l.ph) * .18 + .07) * dt; l.z -= .12 * dt; if (l.y > CAM_Y + -l.z * .42) lanterns.splice(i, 1); }
+};
+st.run(dt => {
+  g.update(dt); step(dt); sp.update(dt); drawRibbon(); houses.reset(); panes.reset(); glow.reset(); paper.reset();
+  for (const h of village) {
+    houses.put(h.x, h.y, h.z, h.yaw, 0, 0, h.k, undefined, undefined, { lit: [...h.roof, h.lit] }); panes.put(h.x, h.y, h.z, h.yaw, 0, 0, h.k, undefined, undefined, { lit: [0, 0, 0, h.lit] });
+    if (h.lit > .02) glow.put(h.x, h.y + .45, h.z + .9, 0, 0, 0, 1.9 * h.k, undefined, undefined, { tone: [1, .55, .2, .5 * h.lit * (.35 + .65 * night.value)] });
+  }
+  for (const l of lanterns) { const w = Math.sin(st.time * .9 + l.ph) * .12; paper.put(l.x, l.y, l.z, l.ph, w, 0, l.k * l.s); glow.put(l.x, l.y, l.z + .3, 0, 0, 0, 1.25 * l.k * l.s, undefined, undefined, { tone: [1, .5, .16, .6] }); }
+  for (const m of [houses, panes, glow, paper]) m.flush();
+});
+</script>
+</body>
+</html>
