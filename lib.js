@@ -78,7 +78,7 @@ const FS = `varying vec2 vUv; void main(){ vUv=position.xy*.5+.5; gl_Position=ve
 /* ---------- stage: one scene with its camera, shared uniforms and post-processing ----------
    glsl may define H(vec2), the terrain height; post is appended to every material that is not { raw: true }. */
 export const stage = cfg => {
-  const { camY = 1.9, sun = [-.62, .62, .48], glsl = '', post = '', uniforms = {}, focus = 15, blur = .115, dead = .0026, bloom = 0, thr = .85, sat = 1.1, contrast = .22 } = cfg;
+  const { camY = 1.9, sun = [-.62, .62, .48], glsl = '', post = '', uniforms = {}, focus = 15, blur = .115, dead = .0026, far = .018, soft = 0, bloom = 0, thr = .85, sat = 1.1, contrast = .22 } = cfg;
   const SUN = new THREE.Vector3(...sun).normalize(), rtMask = target(512, 384);
   const U = { uT: { value: 0 }, uAspect: { value: 1 }, uN: { value: noiseTex }, uMask: { value: rtMask.texture }, uRing: { value: new THREE.Vector4() }, ...uniforms };
   const GLSL = `
@@ -109,7 +109,7 @@ ${glsl}`;
   const rtCoc = target(), rtBlur = target(), rtB1 = target(), rtB2 = target(), dim = { value: 0 };
   const cocPass = pass(`uniform sampler2D uS,uD;
 void main(){ float z=texture2D(uD,vUv).r*2.-1., d=2.*900.*.5/(900.5-z*899.5);
-  float c=${blur.toFixed(4)}*(1./${focus.toFixed(2)}-1./d); c=sign(c)*max(abs(c)-${dead.toFixed(4)},0.); gl_FragColor=vec4(min(texture2D(uS,vUv).rgb,vec3(3.)),clamp(c,-.018,.018)); }`,
+  float c=${blur.toFixed(4)}*(1./${focus.toFixed(2)}-1./d); c=sign(c)*max(abs(c)-${dead.toFixed(4)},0.); gl_FragColor=vec4(min(texture2D(uS,vUv).rgb,vec3(3.)),clamp(c,-.018,${far.toFixed(4)})); }`, // far caps the blur behind the focus
     { uS: { value: rtScene.texture }, uD: { value: rtScene.depthTexture } });
   const blurPass = pass(`uniform sampler2D uS;
 void main(){ vec4 c=texture2D(uS,vUv); vec3 s=c.rgb; float w=1., nearW=0., R=.018;
@@ -121,7 +121,7 @@ void main(){ vec4 c=texture2D(uS,vUv); vec3 s=c.rgb; float w=1., nearW=0., R=.01
   const bloomX = spread(rtCoc, '4.,0.'), bloomY = spread(rtB1, '0.,1.');
   const finalPass = pass(`uniform sampler2D uS,uB,uG; uniform float uDim;
 void main(){ vec2 o=1.1/vec2(textureSize(uB,0)); vec4 b=.25*(texture2D(uB,vUv+o)+texture2D(uB,vUv-o)+texture2D(uB,vUv+o*vec2(1.,-1.))+texture2D(uB,vUv+o*vec2(-1.,1.)));
-  vec3 c=mix(texture2D(uS,vUv).rgb,b.rgb,smoothstep(.0004,.0022,b.a)); c+=texture2D(uG,vUv).rgb*${bloom.toFixed(2)};
+  vec3 c=mix(texture2D(uS,vUv).rgb,b.rgb,max(smoothstep(.0004,.0022,b.a),${soft.toFixed(2)})); c+=texture2D(uG,vUv).rgb*${bloom.toFixed(2)};
   c=mix(c,.78+.22*(1.-exp(-(c-.78)/.22)),step(.78,c));
   c=mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,${sat.toFixed(2)}); c=pow(max(c,0.),vec3(1./2.2)); c=mix(c,c*c*(3.-2.*c),${contrast.toFixed(2)});
   vec2 v=vUv-.5; c*=1.-dot(v,v)*.22; c*=1.-uDim;
@@ -170,11 +170,11 @@ void main(){ vec2 o=1.1/vec2(textureSize(uB,0)); vec4 b=.25*(texture2D(uB,vUv+o)
 
 /* ---------- one-finger gesture with a springy follower (sx, sy); auto() plays the gesture for the keyboard ---------- */
 export const gesture = ({ can, down, up, auto }) => {
-  const g = { on: false };
+  const g = { on: false }; // can() may return a cursor name instead of true
   const begin = (x, y, id) => { Object.assign(g, { on: true, up: false, id, nx: x, ny: y, sx: x, sy: y, vx: 0, vy: 0, path: null }); down(g); };
   const ndc = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2]; };
-  canvas.addEventListener('pointerdown', e => { const p = ndc(e); if (g.on || !e.isPrimary || e.button || !can(...p)) return; canvas.setPointerCapture(e.pointerId); begin(...p, e.pointerId); canvas.style.cursor = 'grabbing'; });
-  canvas.addEventListener('pointermove', e => { const p = ndc(e); if (g.on && g.id === e.pointerId) [g.nx, g.ny] = p; else if (!g.on) canvas.style.cursor = can(...p) ? 'grab' : ''; });
+  canvas.addEventListener('pointerdown', e => { const p = ndc(e), c = !g.on && e.isPrimary && !e.button && can(...p); if (!c) return; canvas.setPointerCapture(e.pointerId); begin(...p, e.pointerId); canvas.style.cursor = c === true ? 'grabbing' : c; });
+  canvas.addEventListener('pointermove', e => { const p = ndc(e); if (g.on && g.id === e.pointerId) [g.nx, g.ny] = p; else if (!g.on) { const c = can(...p); canvas.style.cursor = c === true ? 'grab' : c || ''; } });
   for (const k of ['pointerup', 'pointercancel']) canvas.addEventListener(k, e => { canvas.style.cursor = ''; if (g.on && g.id === e.pointerId) { g.id = null; g.up = true; } });
   canvas.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); if (!g.on) auto(g); });
   g.play = (pts, dur) => { if (g.on) return; begin(...pts[0], 'auto'); g.path = { pts, dur, t: 0 }; };
@@ -218,15 +218,21 @@ export const solid = st => st.mat(`attribute vec3 color; varying vec3 vN2,vC; vo
 /* ---------- distant hills ---------- */
 const n2 = (x, y) => { const h = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); }, X = Math.floor(x), Y = Math.floor(y), s = t => t * t * (3 - 2 * t), a = s(x - X), b = s(y - Y); return mix(mix(h(X, Y), h(X + 1, Y), a), mix(h(X, Y + 1), h(X + 1, Y + 1), a), b); };
 const ridge = (x, y) => { let s = 0, a = .5; for (let i = 0; i < 5; i++) { s += a * (1 - Math.abs(n2(x, y) * 2 - 1)); x = x * 2.03 + 5; y = y * 2.03 + 9; a *= .5; } return s; };
-export const hills = (st, d0, d1, top, rough, lo, hi, gain = .5) => {
-  const g = new THREE.PlaneGeometry(1, 1, 220, 36), p = g.attributes.position;
+// detail > 0: gullies, tufts and a grassy crest, for hills that are nearly in focus
+export const hills = (st, d0, d1, top, rough, lo, hi, gain = .5, detail = 0) => {
+  const g = new THREE.PlaneGeometry(1, 1, detail ? 640 : 220, detail ? 72 : 36), p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const v = p.getY(i) + .5, d = mix(d0, d1, v), x = p.getX(i) * d1 * 2.6, rise = Math.sin(Math.min(v * 1.25, 1) * Math.PI / 2);
     p.setXYZ(i, x, -14 + (top(x / d1) * d1 + st.camY + 14) * rise + (ridge(x * 5 / d1 + 3, d * 5 / d1) - .55) * rough * rise, -d);
   }
   g.computeVertexNormals();
-  return st.add(new THREE.Mesh(g, st.mat(`varying vec3 vN2,vP; void main(){ vN2=normal; vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-    `varying vec3 vN2,vP; void main(){ float l=dot(normalize(vN2),SUN)*.5+.5; float n=texture(uN,vP*.021).g;
+  return st.add(new THREE.Mesh(g, st.mat(`varying vec3 vN2,vP; varying float vTop; void main(){ vN2=normal; vP=position; vTop=uv.y; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
+    detail ? `varying vec3 vN2,vP; varying float vTop;
+     float lump(vec3 q){ return texture(uN,q*.013).r*9.+texture(uN,q*.041).r*3.+texture(uN,q*.15).r*.9; }
+     void main(){ vec3 q=vP*vec3(1.,.55,1.); float h=lump(q), e=.5; vec3 g=vec3(lump(q+vec3(e,0.,0.))-h,lump(q+vec3(0.,e,0.))-h,lump(q+vec3(0.,0.,e))-h)/e;
+       vec3 n=normalize(normalize(vN2)-g*${detail.toFixed(2)}); float l=dot(n,SUN)*.5+.5, tuft=texture(uN,vP*vec3(.23,.4,.23)).g, crest=smoothstep(.45,.80,vTop+(h-6.5)*.03);
+       gl_FragColor=vec4(mix(${col(lo)},${col(hi)},clamp(smoothstep(.35,.95,l)*.75+crest*.28-.1+(tuft-.5)*${gain.toFixed(2)},0.,1.)),1.); }`
+    : `varying vec3 vN2,vP; void main(){ float l=dot(normalize(vN2),SUN)*.5+.5; float n=texture(uN,vP*.021).g;
      gl_FragColor=vec4(mix(${col(lo)},${col(hi)},clamp(smoothstep(.35,.95,l)*.8+(n-.5)*${gain.toFixed(2)},0.,1.)),1.); }`, {}, { side: THREE.DoubleSide })));
 };
 
@@ -276,9 +282,9 @@ void main(){
 
 /* ---------- woolly bodies (stacked shells), their glow while still a tuft, and the shadow/press map ----------
    put(x,y,z,yaw,pitch,sx,sy,sz,{morph,seed,size,grow,coat:[r,g,b],puff,lift}) */
-// fine: 1 = curly fleece, 3 = short fur
-export const woolly = (st, max, fine = 1) => {
-  const F = fine.toFixed(1);
+// fine: 1 = curly fleece, 3 = short fur; shade: tint of the side away from the sun
+export const woolly = (st, max, fine = 1, shade = [.21, .225, .47]) => {
+  const F = fine.toFixed(1), away = st.SUN.clone().multiplyScalar(-.42 / st.SUN.y); // shadows fall away from the sun
   const SHELLS = small ? 8 : 11, s = new THREE.IcosahedronGeometry(1, small ? 6 : 8).attributes.position.array, P = [], S = [];
   for (let k = 0; k < SHELLS; k++) for (let i = 0; i < s.length; i += 3) { P.push(s[i], s[i + 1], s[i + 2]); S.push(k / (SHELLS - 1)); }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('sh', new THREE.Float32BufferAttribute(S, 1));
@@ -291,7 +297,7 @@ void main(){ vec3 o=normalize(vO); float f=texture(uN,o*1.25*${F}+vI.y).g*.6+tex
   float e=f-vSh*.78-.02, al=clamp(e/max(fwidth(e),.001)+.5,0.,1.); if(al<.02) discard;
   vec3 n=normalize(vNw+(texture(uN,o*.42+vI.y).g-.5)*vec3(-.5,.9,.3));
   float l=dot(n,SUN)*.5+.5;
-  vec3 body=vCo.rgb*mix(vec3(.21,.225,.47),vec3(1.06),smoothstep(.3,.95,l)); body*=mix(.66,1.04,vSh)*mix(.8,1.1,f);
+  vec3 body=vCo.rgb*mix(vec3(${shade}),vec3(1.06),smoothstep(.3,.84,l)); body*=mix(.66,1.04,vSh)*mix(.8,1.1,f);
   vec3 puff=mix(${col('#a3acdc')},vec3(1.06),smoothstep(.12,.88,l))*mix(.86,1.04,vSh)*vCo.w;
   gl_FragColor=vec4(mix(puff,body,clamp(vI.x,0.,1.)),al); }`, {}, { alphaToCoverage: true }), max, { info: 4, coat: 4 });
   const glow = pool(st, quad, st.mat(`attribute vec4 info; varying vec2 vQ; varying float vA; void main(){ vQ=position.xy; vA=(1.-clamp(info.x,0.,1.))*info.w;
@@ -301,7 +307,7 @@ void main(){ vec3 o=normalize(vO); float f=texture(uN,o*1.25*${F}+vI.y).g*.6+tex
   const shadows = new THREE.Scene(), flat = { add: m => { m.frustumCulled = false; shadows.add(m); return m; } };
   const mask = pool(flat, quad, st.mat(`attribute vec4 spot,info; varying vec2 vQ; varying vec4 vI; void main(){ vQ=position.xy*2.6; vI=vec4(spot.z,info.xzw);
   gl_Position=vec4(maskUv(spot.xy+vQ*info.z)*2.-1.,0.,1.); }`,
-  `varying vec2 vQ; varying vec4 vI; void main(){ float h=max(vI.x,0.); vec2 o=vec2(.42,-.3)*(1.+h*1.6); vec2 q=(vQ-o)/vec2(1.,.72);
+  `varying vec2 vQ; varying vec4 vI; void main(){ float h=max(vI.x,0.); vec2 o=vec2(${away.x.toFixed(3)},${away.z.toFixed(3)})*(1.+h*1.6); vec2 q=(vQ-o)/vec2(1.,.72);
    float s=exp(-dot(q,q)*1.5/(1.+h))/(1.+h*.9); gl_FragColor=vec4(s*1.15,exp(-dot(vQ,vQ)*2.6)*exp(-h*5.),0.,1.)*vI.w; }`, {}, { raw: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, transparent: true }), max, { spot: 4, info: 4 });
   st.before.push(() => st.render(shadows, st.rtMask, true));
   const all = [wool, glow, mask];

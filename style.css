@@ -11,6 +11,11 @@ canvas:focus-visible{box-shadow:inset 0 0 0 3px #fff}
 #bar button[aria-pressed=true]{background:#fff;color:#17301f}
 #bar :focus-visible{outline:3px solid #fff;outline-offset:2px}
 #bar details{position:relative}
+#sound{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;width:46px;height:46px;border-radius:50%;border:1px solid #ffffff40;background:#10201ab3;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+#sound:hover{background:#10201ae6}
+#sound:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#sound[aria-pressed=true]{background:#fff;color:#17301f}
+#sound[aria-pressed=true] .x,#sound[aria-pressed=false] .w{display:none}
 #bar nav{position:absolute;bottom:52px;left:0;width:max-content;padding:6px;border-radius:20px;background:#10201af2;display:grid}
 #bar nav a{color:#fff;text-decoration:none;padding:11px 16px;border-radius:14px}
 #bar nav a:hover{background:#ffffff22}
