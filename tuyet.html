@@ -19,10 +19,10 @@ const CAM_Y = 2.3, FAR_D = 38, NEAR_D = 7, MAX = 14;
 const H = (x, z) => { const d = -z, o = Math.max(d - 40, 0); return 6 * smooth(7, 41, d) + .35 * Math.sin(x * .28 + .6) * Math.sin(d * .22 + 1) * smooth(4, 14, d) + .12 * Math.sin(x * .8 + d * .5) - .03 * o * o; };
 const rtTrail = L.target(1024, 704), rtTree = L.target(1024, 704);
 const st = L.stage({
-  camY: CAM_Y, sun: [-.72, .5, .3], focus: 16, contrast: .18, sat: 1.12, uniforms: { uTrail: { value: rtTrail.texture }, uTree: { value: rtTree.texture } },
+  camY: CAM_Y, sun: [-.72, .5, .3], focus: 12, blur: .087, contrast: .18, sat: 1.12, uniforms: { uTrail: { value: rtTrail.texture }, uTree: { value: rtTree.texture } },
   glsl: `uniform sampler2D uTrail,uTree;
 float H(vec2 p){ float d=-p.y,o=max(d-40.,0.); return 6.*smoothstep(7.,41.,d)+.35*sin(p.x*.28+.6)*sin(d*.22+1.)*smoothstep(4.,14.,d)+.12*sin(p.x*.8+d*.5)-.03*o*o; }
-float snowH(vec2 p){ return H(p)+.16*texture(uN,vec3(p*.12,.3)).r+.05*texture(uN,vec3(p*.5,.6)).r-.30*texture2D(uTrail,maskUv(p)).r; }`,
+float snowH(vec2 p){ return H(p)+.16*texture(uN,vec3(p*.12,.3)).r+.05*texture(uN,vec3(p*.5,.6)).r-.16*texture2D(uTrail,maskUv(p)).r; }`,
 });
 st.sky(`void main(){ float e=vUv.y*2.-1.; vec2 p=vec2((vUv.x*2.-1.)*uAspect,e); vec3 c=mix(${col('#ffe4d6')},${col('#bcd3f6')},smoothstep(.1,.5,e)); c=mix(c,${col('#6f9fe6')},smoothstep(.35,1.,e));
   float w=texture(uN,vec3(p.x*.2-uT*.001,p.y*.8,.62)).r*.6+texture(uN,vec3(p.x*.55-uT*.002,p.y*1.9,.2)).r*.4; gl_FragColor=vec4(mix(c,${col('#fff7f2')},smoothstep(.45,.8,w)*.65),1.); }`);
@@ -35,17 +35,43 @@ L.ground(st, `void main(){ vec2 p=vP.xz; float d=-p.y,e=.06+d*.004,h=snowH(p); v
   gl_FragColor=vec4(mix(c,${col('#d5e2fa')},smoothstep(22.,46.,d)*.35),1.); }`, { nx: 90, ny: 140 });
 
 /* trail and tree shadows are painted into maps, one soft blob at a time */
-const blob = { value: new THREE.Vector4() };
-const dab = st.pass(`uniform vec4 uBlob; void main(){ vec2 q=vec2((vUv.x-.5)*64.,-vUv.y*44.)-uBlob.xy; gl_FragColor=vec4(smoothstep(1.,.45,length(q)/uBlob.z)*uBlob.w); }`, { uBlob: blob }, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+const segment = { value: new THREE.Vector2() }, blob = { value: new THREE.Vector4() };
+const dab = st.pass(`uniform vec4 uBlob; uniform vec2 uSegment; void main(){ vec2 q=vec2((vUv.x-.5)*64.,-vUv.y*44.)-uBlob.xy; 
+  float along=clamp(dot(q,uSegment)/max(dot(uSegment,uSegment),.000001),0.,1.);
+  gl_FragColor=vec4((1.-smoothstep(.35,1.,length(q-along*uSegment)/uBlob.z))*uBlob.w); }`, { uBlob: blob, uSegment: segment }, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
 const fade = st.pass(`void main(){ gl_FragColor=vec4(0.,0.,0.,.985); }`, {}, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcAlphaFactor });
 const dabs = [];
-let fadeIn = 1; st.before.push(dt => { for (const [x, z, r, s, t] of dabs.splice(0)) { blob.value.set(x, z, r, s); dab(t); } if ((fadeIn -= dt) < 0) { fadeIn = 1; fade(rtTrail); } });
+let fadeIn = 1; st.before.push(dt => { for (const [x, z, r, s, t, dx=0, dz=0] of dabs.splice(0)) { segment.value.set(dx,dz); blob.value.set(x, z, r, s); dab(t); } if ((fadeIn -= dt) < 0) { fadeIn = 1; fade(rtTrail); } });
 
 /* pines */
-const cone = (y, r, h) => new THREE.ConeGeometry(r, h, 11).translate(0, y, 0);
-const pines = pool(st, merge([[new THREE.CylinderGeometry(.09, .12, .7, 7).translate(0, .25, 0), '#4b3527'], [cone(.95, .82, 1.1), '#1f4a3c'], [cone(1.5, .66, 1), '#22513f'], [cone(2.02, .48, .9), '#275a45'], [cone(2.5, .3, .75), '#2d634b']]),
-  st.mat(`attribute vec3 color; varying vec3 vN2,vC,vO; void main(){ vN2=normalize(mat3(instanceMatrix)*normal); vC=color; vO=position+instanceMatrix[3].xyz; vec3 p=position; p+=normal*(texture(uN,vO*.9).g-.5)*.22*step(.5,p.y); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(p,1.); }`,
-  `varying vec3 vN2,vC,vO; void main(){ vec3 n=normalize(vN2); float l=dot(n,SUN)*.5+.5, s=smoothstep(.42,.62,texture(uN,vO*.75).g*.55+n.y*.5+.12)*step(.02,vC.g-vC.r); vec3 c=mix(vC*1.1,vec3(1.,.99,.97),s); gl_FragColor=vec4(c*mix(${col('#7f97d2')},vec3(1.08,1.04,1.),smoothstep(.25,.9,l)),1.); }`), 110);
+// Drooping radial boughs, with narrower snow ridges along their upper surfaces.
+const branches=[[new THREE.CylinderGeometry(.035,.115,2.85,8).translate(0,1.34,0),'#4d362e']];
+for(let tier=0;tier<10;tier++){
+  const height=.76+tier*.236, span=.95-tier*.084;
+  for(let j=0;j<10;j++){
+    const az=j*.6283+tier*2.4, len=span*(.89+.12*Math.sin(j*47+tier*21));
+    for(const snow of [false,true]){
+      const r=(snow?.165:.23)*Math.sqrt(span);
+      const b=new THREE.ConeGeometry(r,len,7,3).rotateZ(-Math.PI/2).translate(len/2,0,0);
+      const pos=b.attributes.position;
+      for(let i=0;i<pos.count;i++){
+        const u=pos.getX(i)/len;
+        pos.setY(i,height+pos.getY(i)*.84+(snow?r*.61:0)-len*(.7*u-.33*u*u)+.046*Math.sin(u*8+j));
+        pos.setZ(i,pos.getZ(i)*(1.1+u));
+      }
+      b.computeVertexNormals(); b.rotateY(az);
+      branches.push([b,snow?'#eff5ff':tier%2?'#14493e':'#1b584f']);
+    }
+  }
+}
+branches.push([new THREE.ConeGeometry(.13,.46,8).translate(0,3,0),'#eff5ff']);
+const pines=pool(st,merge(branches),st.mat(`attribute vec3 color; varying vec3 vC;
+void main(){
+  vec3 n=normalize(mat3(instanceMatrix)*normal);
+  float exposure=.56+.44*max(dot(n,SUN),0.)+.12*position.y/3.;
+  vC=color*mix(vec3(.49,.65,.93),vec3(1.,.97,.94),smoothstep(.5,1.,exposure));
+  gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.);
+}`,`varying vec3 vC; void main(){gl_FragColor=vec4(vC,1.);}`),110);
 for (let i = 0, n = 0; i < 900 && n < 105; i++) {
   const d = 13 + 26 * Math.sqrt(rnd()), x = (rnd() * 2 - 1) * d * .85, near = d < 22; if (Math.abs(x) < d * (near ? .14 : .085)) continue;
   const k = (.75 + rnd() * .6) * (near ? .9 : 1.15); pines.put(x, H(x, -d) - .1, -d, rnd() * 6, 0, 0, k); n++; dabs.push([x + .75 * k, -d - .3 * k, 1.5 * k, .7, rtTree], [x, -d, .9 * k, .8, rtTree]);
@@ -62,7 +88,9 @@ const rolling = [], bears = [], dust = L.sparks(st, 300, false), AX = new THREE.
 const roll = (b, x, z) => {
   const dx = x - b.x, dz = z - b.z, l = Math.hypot(dx, dz); if (l < 1e-4) return; b.x = x; b.z = z; b.way += l; b.r = Math.min(.92, .16 + .05 * b.way);
   b.q.premultiply(DQ.setFromAxisAngle(AX.set(dz / l, 0, -dx / l), l / b.r)); b.since += l;
-  if (b.since > .12) { b.since = 0; dabs.push([x, z, b.r * .85, Math.min(1, .35 + b.r), rtTrail]); if (rnd() < .5) dust.spawn({ x: x + (rnd() - .5) * b.r, y: b.y + .05, z, vx: (rnd() - .5), vy: .6 + rnd(), g: 4, life: .6, size: .05 + b.r * .08, tone: [1, 1, 1] }); }
+  if (b.since > .12) { b.since = 0;
+    dabs.push([b.lastX,b.lastZ,b.r*.85,Math.min(1,.35+b.r),rtTrail,x-b.lastX,z-b.lastZ]);
+    b.lastX=x; b.lastZ=z; if (rnd() < .5) dust.spawn({ x: x + (rnd() - .5) * b.r, y: b.y + .05, z, vx: (rnd() - .5), vy: .6 + rnd(), g: 4, life: .6, size: .05 + b.r * .08, tone: [1, 1, 1] }); }
 };
 const settle = b => {
   dust.burst(b.way > 4 ? 46 : 18, b.x, b.y + b.r, b.z, 2.2, { g: 5, life: .9, size: .13, tone: [1, 1, 1] }); if (b.way <= 4) return; // too small: it just crumbles
@@ -71,7 +99,7 @@ const settle = b => {
 };
 const g = L.gesture({
   can: (x, y) => !balls.every(m => m.visible) && st.aim(x, y, H, NEAR_D, FAR_D, .3).hit,
-  down(g) { const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); rolling.push(g.b = { x: t.x, y: t.y, z: t.z, r: .16, way: 0, since: 0, vx: 0, vz: 0, q: new THREE.Quaternion(), held: true, age: 0, m: balls.find(m => !m.visible) }); g.b.m.visible = true; },
+  down(g) { const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); rolling.push(g.b = { x: t.x, y: t.y, z: t.z, r: .16, way: 0, since: 0, lastX: t.x, lastZ: t.z, vx: 0, vz: 0, q: new THREE.Quaternion(), held: true, age: 0, m: balls.find(m => !m.visible) }); g.b.m.visible = true; },
   up(g) { g.b.held = false; },
   auto(g) { const x = (Math.random() - .5) * .9; g.play([[x, .16], [x * .6 + (Math.random() - .5) * .5, -.05], [(Math.random() - .5) * .9, -.32 - Math.random() * .25]], 1.9); },
 });
@@ -97,25 +125,120 @@ const step = dt => {
   }
 };
 /* bears */
-const CREAM = '#f8f2e8', body = L.solid(st), wool = L.woolly(st, 40, 3), COAT = rgb('#fffaf2').map(v => v * 1.3);
-const head = pool(st, merge([[ball(0, 0, 0, .3, .27, .27), CREAM], [ball(.27, -.07, 0, .2, .125, .14), '#fbf4e6'], [ball(.45, -.02, 0, .05, .045, .06), '#1a1517'], [ball(-.06, .24, .17, .07, .085, .085), '#e6d8c0'], [ball(-.06, .24, -.17, .07, .085, .085), '#e6d8c0'],
-  [ball(.24, .07, .125, .03, .034, .026), '#120e10'], [ball(.24, .07, -.125, .03, .034, .026), '#120e10']]), body, 20);
-const legs = [1, -1].map(s => pool(st, merge([[-.58, .25 * s], [.56, -.25 * s]].map(([x, z]) => [new THREE.CylinderGeometry(.25, .22, .62, 12).translate(x, -.31, z), '#e9e2d8'])), body, 20)); // diagonal pairs, so they can walk
-st.run(dt => {
-  g.update(dt); step(dt); dust.update(dt); wool.reset(); head.reset(); legs.forEach(l => l.reset());
-  for (const s of bears) {
-    const m = s.morph, k = s.k * (s.gone ? 1 - smooth(0, 1, s.gone) : 1), walk = s.tx !== null && m >= 1 ? 1 : 0, w = Math.sin(st.time * 4.2 + s.seed), shake = s.age > 1.1 && s.age < 2 ? Math.sin(s.age * 42) * .14 * smooth(2, 1.5, s.age) : 0;
-    const y = H(s.x, s.z), cy = y + mix(s.r * .75, .82 * k, m) + walk * Math.abs(w) * .03 * k, yaw = s.yaw + shake, c = Math.cos(yaw), n = -Math.sin(yaw), o = { morph: Math.max(m, .55), seed: s.seed, size: k * .9, coat: COAT, puff: 1 };
-    wool.put(s.x, cy, s.z, yaw, 0, mix(s.r, 1.08 * k, m), mix(s.r, .64 * k, m), mix(s.r, .6 * k, m), o);
-    if (m > .2) wool.put(s.x + c * .62 * k * m, cy + .10 * k, s.z + n * .62 * k * m, yaw, .2, .64 * k * m, .5 * k * m, .47 * k * m, { ...o, seed: s.seed + 2, size: k * .3 });
-    const hs = k * clamp((m - .3) / .7, 0, 1.2) * 1.32, look = Math.sin(st.time * .5 + s.seed * 4) * .35 * (1 - walk), hx = 1.3 * k * m;
-    if (hs > .01) head.put(s.x + c * hx, cy + (.3 + .05 * Math.sin(st.time * .8 + s.seed)) * k, s.z + n * hx, yaw + look + shake, -.12, 0, hs);
-    if (m > .1) legs.forEach((l, i) => l.put(s.x, cy - .22 * k, s.z, yaw, walk * w * .16 * (i ? 1 : -1), 0, k * clamp(m)));
+// Surface nets: stitch zero crossings of a smoothly blended anatomical field once.
+function polarBear(){
+  const nx=76,ny=42,nz=32, stride=nx*ny, grid=new Float32Array(stride*nz).fill(5);
+  const step=.043;
+  function volume(cx,cy,cz,rx,ry,rz,blend){
+    const pad=1+blend/Math.min(rx,ry,rz);
+    for(let z=0;z<nz;z++){
+      const dz=(z*step-.66-cz)/rz; if(Math.abs(dz)>pad) continue;
+      for(let y=0;y<ny;y++){
+        const dy=(y*step-.12-cy)/ry; if(Math.abs(dy)>pad) continue;
+        for(let x=0;x<nx;x++){
+          const dx=(x*step-1.31-cx)/rx, i=x+y*nx+z*stride;
+          const d=(Math.sqrt(dx*dx+dy*dy+dz*dz)-1)*Math.min(rx,ry,rz);
+          const k=Math.max(0,blend-Math.abs(grid[i]-d));
+          grid[i]=Math.min(grid[i],d)-k*k/(4*blend);
+        }
+      }
+    }
   }
-  wool.flush(); head.flush(); legs.forEach(l => l.flush());
+  volume(-.18,.84,0,.87,.476,.418,.14);
+  volume(-.64,.86,0,.42,.476,.39,.2);
+  volume(.43,.91,0,.52,.47,.404,.22);
+  volume(.82,1.026,0,.47,.336,.307,.22);
+  volume(1.16,1.096,0,.347,.287,.271,.16);
+  volume(1.445,1.018,0,.269,.144,.157,.103);
+  volume(-1.015,.92,0,.144,.107,.103,.05);
+  for(const side of [-1,1]){
+    volume(1.065,1.31,.181*side,.084,.111,.091,.045);
+    for(const end of [-1,1]){
+      const rear=end<0, z=side*.25;
+      volume(.57*end,.7,z,rear?.307:.237,.43,.19,.14);
+      volume(.575*end,.42,z,.161,.272,.146,.084);
+      volume(.626*end,.245,z,.132,.209,.129,.075);
+      volume(.625*end+.055,.086,z,.211,.094,.146,.061);
+    }
+  }
+  const vertices=[],faces=[],ids=new Int32Array(grid.length).fill(-1);
+  const axes=[1,nx,stride], corners=[0,1,nx,nx+1,stride,stride+1,stride+nx,stride+nx+1];
+  for(let z=0;z<nz-1;z++) for(let y=0;y<ny-1;y++) for(let x=0;x<nx-1;x++){
+    const i=x+y*nx+z*stride, inside=grid[i]<0;
+    if(corners.every(o=>(grid[i+o]<0)===inside)) continue;
+    const v=[0,0,0]; let count=0;
+    for(let j=0;j<8;j++) for(let axis=0;axis<3;axis++){
+      if(j&(1<<axis)) continue;
+      const m=i+corners[j], a=grid[m], b=grid[m+axes[axis]];
+      if((a<0)===(b<0)) continue;
+      for(let k=0;k<3;k++) v[k]+=(j>>k)&1;
+      v[axis]+=a/(a-b); count++;
+    }
+    const id=ids[i]=vertices.length/3;
+    vertices.push((x+v[0]/count)*step-1.31,(y+v[1]/count)*step-.12,(z+v[2]/count)*step-.66);
+    for(let j=0;j<3;j++){
+      if((grid[i+axes[j]]<0)===inside) continue;
+      const u=axes[(j+1)%3], w=axes[(j+2)%3], a=ids[i-u], b=ids[i-u-w], c=ids[i-w];
+      if(Math.min(a,b,c)<0) throw Error('Open bear surface');
+      faces.push(...(inside?[id,a,b,id,b,c]:[id,c,b,id,b,a]));
+    }
+  }
+  const mesh=new THREE.BufferGeometry();
+  mesh.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3)); mesh.setIndex(faces);
+  mesh.computeVertexNormals(); return mesh;
+}
+const bearMesh=pool(st,merge([[polarBear(),'#fff8eb'],
+  [ball(1.675,1.055,0,.073,.06,.09),'#24212b'],
+  ...[-1,1].flatMap(side=>[
+    [ball(1.38,1.153,.202*side,.032,.033,.029),'#201b20'],
+    [ball(1.393,1.167,.221*side,.011,.01,.01),'#ffffff'],
+    [ball(1.109,1.343,.215*side,.038,.052,.044),'#947774'],
+    [ball(1.531,.971,.126*side,.117,.012,.015,.005,.37*side),'#604c49']
+  ])]),st.mat(`attribute vec3 color; attribute vec4 pose;
+varying vec3 vC,vN,vO;
+void main(){
+  vec3 p=position; vO=p;
+  float head=smoothstep(.69,1.32,p.x);
+  float foot=1.-smoothstep(.08,.72,p.y);
+  float stride=sin(pose.y+step(0.,p.x)*2.47+step(0.,p.z)*3.14159);
+  p.x+=stride*foot*pose.z*.19;
+  p.y+=max(0.,cos(pose.y+step(0.,p.x)*2.47+step(0.,p.z)*3.14159))*foot*pose.z*.1;
+  p.z+=head*pose.w*(p.x-.65);
+  float morph=pose.x;
+  vec3 v=p-vec3(.15,.76,0.);
+  vec3 snow=normalize(v)*.91+vec3(0.,.83,0.);
+  p=mix(snow,p,morph);
+  vN=mat3(instanceMatrix)*mix(normalize(v),normal,morph);
+  vC=mix(vec3(.92,.95,1.),color,smoothstep(.28,.75,morph));
+  gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(p,1.);
+}`,`varying vec3 vC,vN,vO;
+void main(){
+  vec3 n=normalize(vN); float l=smoothstep(-.55,.95,dot(n,SUN));
+  float fur=texture(uN,vO*vec3(2.,4.,3.)).g;
+  vec3 c=vC*mix(vec3(.49,.59,.78),vec3(1.08,1.04,.96),l);
+  c*=mix(.68,1.,smoothstep(.02,.61,vO.y))*(.91+.16*fur);
+  gl_FragColor=vec4(c,1.);
+}`),20,{pose:4});
+const shadows=L.pool(st,L.quad,st.mat(`varying vec2 vQ;void main(){
+  vQ=position.xy;gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.);
+}`,`varying vec2 vQ;void main(){gl_FragColor=vec4(.09,.15,.31,.52*exp(-4.*dot(vQ,vQ)));}`,{}, {transparent:true,depthWrite:false,side:THREE.DoubleSide}),20);
+st.run(dt=>{
+  g.update(dt);step(dt);dust.update(dt);bearMesh.reset();shadows.reset();
+  for(const s of bears){
+    const k=s.k*(1-smooth(0,1,s.gone)), m=clamp(s.morph);
+    const walk=s.tx!==null && m>=1?1:0;
+    const phase=st.time*4.2+s.seed, shake=Math.sin(s.age*38)*smooth(1.,1.3,s.age)*smooth(2.,1.35,s.age);
+    const y=H(s.x,s.z), yaw=s.yaw+.1*shake;
+    const dx=Math.cos(yaw)*k,dz=-Math.sin(yaw)*k;
+    const slope=Math.atan2(H(s.x+dx,s.z+dz)-H(s.x-dx,s.z-dz),2*k);
+    const scale=mix(s.r/.91,k,m);
+    bearMesh.put(s.x,y,s.z,yaw,slope*m,0,scale,scale,scale,{pose:[m,phase,walk,.28*Math.sin(st.time*.7+s.seed)+.2*shake]});
+    shadows.put(s.x+.15*k,y+.04,s.z,yaw,slope,-Math.PI/2,1.8*k,.9*k,1);
+  }
+  bearMesh.flush();shadows.flush();
 });
 // shake out one bear to start with
-bears.push({ x: 1.1, z: -19, r: .7, k: .66, morph: 1, age: 9, seed: 3, yaw: 2.9, tx: null, wait: 3, gone: 0 });
+bears.push({ x: 1.1, z: -19, r: .7, k: .83, morph: 1, age: 9, seed: 3, yaw: 2.9, tx: null, wait: 3, gone: 0 });
 </script>
 </body>
 </html>

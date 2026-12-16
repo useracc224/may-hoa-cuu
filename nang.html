@@ -18,8 +18,12 @@ const CAM_Y = 3.4;
 const H = (x, z) => { const d = -z, r = smooth(8, 40, d), o = Math.max(d - 40, 0); return 5 * r + .8 * Math.tanh(x / 10) * r + .22 * Math.sin(x * .3 + 1) * Math.sin(d * .25) - .035 * o * o; };
 const night = { value: 0 }, sun = { value: new THREE.Vector2(.0, .15) };
 const st = L.stage({
-  camY: CAM_Y, sun: [-.1, .42, -.75], focus: 19, dead: .003, bloom: 1, thr: .75, contrast: .26, sat: 1.12, uniforms: { uNight: night, uSol: sun },
+  camY: CAM_Y, sun: [-.1, .42, -.75], focus: 19, dead: .003, bloom: .64, thr: .88, contrast: .26, sat: 1.12, uniforms: { uNight: night, uSol: sun },
   glsl: `uniform float uNight; uniform vec2 uSol;
+
+#define VILLAGE_PATH
+float lane(float d){return 1.45*sin((d-10.)*.37)+.46*sin(d*.87);}
+float pathWidth(float d){float u=(d-18.)/2.1; return .71+1.55*exp(-u*u)+.056*sin(d*3.5);}
 float H(vec2 p){ float d=-p.y,r=smoothstep(8.,40.,d),o=max(d-40.,0.); return 5.*r+.8*tanh(p.x/10.)*r+.22*sin(p.x*.3+1.)*sin(d*.25)-.035*o*o; }`,
   post: `gl_FragColor.rgb*=mix(vec3(1.02,.74,.62),vec3(.17,.23,.46),uNight);`,
 });
@@ -36,24 +40,107 @@ L.grass(st, { root: '#0c1a10', mid: '#2c4d24', tipA: '#5b7a34', tipB: '#b8b25e',
 
 /* village */
 const win = (x, y, z, w, h, ry) => [new THREE.PlaneGeometry(w, h).translate(x, y, 0).rotateY(0).translate(0, 0, z).rotateY(ry), '#ffffff'];
-const houseGeo = merge([[new THREE.BoxGeometry(1.5, 1.1, 1.15).translate(0, .4, 0), '#f3e3cc'], [new THREE.ConeGeometry(1.28, .8, 4).rotateY(Math.PI / 4).scale(1, 1, .84).translate(0, 1.33, 0), '#b4543c'], [new THREE.BoxGeometry(.2, .6, .2).translate(.42, 1.5, -.1), '#8d5a4a'],
-  [new THREE.BoxGeometry(.3, .58, .04).translate(0, .22, .58), '#6b4030'], [new THREE.BoxGeometry(.42, .46, .03).translate(-.46, .5, .575), '#7a5140'], [new THREE.BoxGeometry(.42, .46, .03).translate(.46, .5, .575), '#7a5140']]);
-const winGeo = merge([win(-.46, .5, .6, .3, .34, 0), win(.46, .5, .6, .3, .34, 0), win(0, .5, .76, .34, .34, Math.PI / 2), win(0, .5, .76, .34, .34, -Math.PI / 2), win(0, .44, .61, .12, .12, 0)]);
-const houses = pool(st, houseGeo, st.mat(`attribute vec3 color; attribute vec4 lit; varying vec3 vN2,vC; varying float vL,vY; void main(){ vN2=normalize(mat3(instanceMatrix)*normal); vC=color*mix(vec3(1.),lit.rgb,step(.3,normal.y)*step(normal.y,.95)); vL=lit.a; vY=position.y; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
-  `varying vec3 vN2,vC; varying float vL,vY; void main(){ vec3 n=normalize(vN2); float l=dot(n,SUN)*.5+.5; vec3 c=vC*mix(vec3(.62,.58,.82),vec3(1.5,1.1,.8),smoothstep(.3,.95,l)); c+=vC*vec3(1.6,.75,.2)*vL*smoothstep(.1,1.,n.z)*smoothstep(1.1,.2,vY)*(.4+uNight*1.6); gl_FragColor=vec4(c,1.); }`), 130, { lit: 4 });
-const panes = pool(st, winGeo, st.mat(`attribute vec4 lit; varying float vL; varying vec3 vP2; void main(){ vL=lit.a; vP2=position; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
-  `varying float vL; varying vec3 vP2; void main(){ vec3 off=mix(${col('#5b4a63')},${col('#141a36')},uNight); gl_FragColor=vec4(mix(off,vec3(2.3,1.42,.5)*(.92+.08*sin(uT*7.+vP2.x*9.)),vL),1.); }`, {}, { raw: true, side: THREE.DoubleSide }), 130, { lit: 4 });
+const trim=(x,y,z,w,h,d,color)=>[new THREE.BoxGeometry(w,h,d).translate(x,y,z),color];
+const homes=[], windows=[];
+const plaster=['#ffe4c4','#da9671','#faf0d3','#9ab8b2'];
+const tiles=['#ad4832','#394960','#813735','#b05b36'];
+for(let type=0;type<4;type++){
+  const upper=type===2?.73:0, top=1+upper, roof=tiles[type], wall=plaster[type];
+  const frame=[trim(0,.5+upper*.5,0,1.56,top+.16,1.22,wall),
+    trim(0,.06,.01,1.64,.23,1.3,'#897565'), trim(0,.29,.628,.31,.57,.05,'#693f32'),
+    trim(0,.11,.77,.49,.15,.33,'#a38975'),trim(0,.65,.72,.51,.07,.31,roof),
+    trim(0,top,0,1.84,.09,1.54,'#583628')];
+  const lights=[win(0,.45,.66,.14,.14,0)];
+  if(type===0){
+    frame.push([new THREE.ConeGeometry(1.33,.76,4).rotateY(.7854).scale(1,1,.85).translate(0,top+.38,0),roof]);
+  }else{
+    const rise=type===1?.9:.58;
+    const shape=new THREE.Shape();
+    shape.moveTo(-.78,0);shape.lineTo(.78,0);shape.lineTo(0,rise);shape.closePath();
+    frame.push([new THREE.ExtrudeGeometry(shape,{depth:1.22,bevelEnabled:false}).translate(0,top,-.61),wall]);
+    for(const j of [-1,1])frame.push([new THREE.BoxGeometry(Math.hypot(.93,rise*1.19),.092,1.62)
+      .rotateZ(-j*Math.atan(rise/.78)).translate(j*.455,top+rise*.5,0),roof]);
+    frame.push(trim(0,top+.22,.62,.23,.23,.035,'#57372e'));
+    lights.push(win(0,top+.22,.65,.16,.16,0));
+  }
+  if(type!==3)frame.push(trim(.49,top+.51,-.21,.21,.87,.23,'#946451'),trim(.49,top+.94,-.21,.27,.08,.29,'#623d38'));
+  if(type===3)for(let i=-3;i<=3;i++)frame.push([new THREE.BoxGeometry(.223,.052,.45).rotateX(.27).translate(i*.22,.78,.82),i%2?'#f3d7a1':'#b44b36']);
+  if(upper)frame.push(trim(0,.936,0,1.6,.085,1.3,'#714236'));
+  for(const level of upper?[0,upper]:[0])for(const j of [-1,1]){
+    const x=.47*j,y=.515+level;
+    frame.push(trim(x,y,.62,.383,.412,.041,'#754c38'),trim(x,y,.662,.023,.36,.028,'#57392f'),
+      trim(x,y,.662,.33,.026,.028,'#57392f'),trim(x,y-.2,.675,.435,.058,.17,'#ebbd93'));
+    if(type===1)frame.push(trim(x+j*.245,y,.635,.118,.415,.05,'#48716f'));
+    lights.push(win(x,y,.647,.295,.326,0),win(0,y,.79,.28,.32,j*Math.PI/2));
+  }
+  homes.push(merge(frame)); windows.push(merge(lights));
+}
+const houseMat = st.mat(`attribute vec3 color; attribute vec4 lit; varying vec3 vN2,vC; varying float vL,vY; void main(){ vN2=normalize(mat3(instanceMatrix)*normal); vC=color*mix(vec3(1.),lit.rgb,step(.3,normal.y)*step(normal.y,.95)); vL=lit.a; vY=position.y; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
+  `varying vec3 vN2,vC; varying float vL,vY; void main(){ vec3 n=normalize(vN2); float l=dot(n,SUN)*.5+.5; float roof=step(.3,n.y)*step(n.y,.95);
+  float tile=1.-.21*roof*smoothstep(.62,.95,fract(vY*10.));
+  vec3 c=vC*tile*mix(vec3(.62,.58,.82),vec3(1.5,1.1,.8),smoothstep(.3,.95,l)); c+=vC*vec3(1.6,.75,.2)*vL*smoothstep(.1,1.,n.z)*smoothstep(1.1,.2,vY)*(.25+uNight*1.15); gl_FragColor=vec4(c,1.); }`);
+const paneMat = st.mat(`attribute vec4 lit; varying float vL; varying vec3 vP2; void main(){ vL=lit.a; vP2=position; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
+  `varying float vL; varying vec3 vP2; void main(){ vec3 off=mix(${col('#5b4a63')},${col('#141a36')},uNight); gl_FragColor=vec4(mix(off,vec3(2.3,1.42,.5)*(.92+.08*sin(uT*7.+vP2.x*9.)),vL),1.); }`, {}, { raw: true, side: THREE.DoubleSide });
+const houses=homes.map(g=>pool(st,g,houseMat,64,{lit:4}));
+const panes=windows.map(g=>pool(st,g,paneMat,64,{lit:4}));
 const glow = L.glows(st, 240), sp = L.sparks(st, 260);
 const ROOFS = ['#ffffff', '#ffd9b0', '#d9b7c9', '#c9d0e6'].map(rgb), village = [], blob = { value: new THREE.Vector4() };
 const shade = st.pass(`uniform vec4 uBlob; void main(){ vec2 q=(vec2((vUv.x-.5)*64.,-vUv.y*44.)-uBlob.xy)/uBlob.zw; gl_FragColor=vec4(smoothstep(1.25,.6,length(q))*.75,smoothstep(1.1,.75,length(q)),0.,1.); }`, { uBlob: blob }, { transparent: true, blending: THREE.AdditiveBlending });
-[12.5, 16, 19.5, 23.5, 28, 33].forEach((d, i) => { for (let x = -d * .8 + (i % 2) * 1.6; x < d * .8; x += 2.9) { if (rnd() < .2) continue; const hx = x + (rnd() - .5) * .9, hz = -d + (rnd() - .5) * 1.4, y = H(hx, hz) - .05; village.push({ x: hx, y, z: hz, yaw: (rnd() - .5) * .7, k: .82 + rnd() * .3, roof: ROOFS[rnd() * 4 | 0], on: false, lit: 0, next: 0 }); blob.value.set(hx, hz + .15, 1.2, 1.05); shade(st.rtMask); } });
+const lane=d=>1.45*Math.sin((d-10)*.37)+.46*Math.sin(d*.87);
+const plaza=d=>Math.exp(-(((d-18)/2.1)**2));
+const path=new THREE.PlaneGeometry(1,1,12,180), pos=path.attributes.position;
+for(let i=0;i<pos.count;i++){
+  const d=6+34*path.attributes.uv.getY(i), u=pos.getX(i)*2;
+  const x=lane(d)+u*(.71+1.55*plaza(d)+.056*Math.sin(d*3.5));
+  pos.setXYZ(i,x,H(x,-d)+.036,-d);
+}
+st.add(new THREE.Mesh(path,st.mat(`varying vec2 vP;void main(){vP=position.xz;
+ gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,`varying vec2 vP;
+ void main(){
+  float grain=texture(uN,vec3(vP*.86,.4)).g;
+  vec3 stone=mix(vec3(.32,.196,.115),vec3(.64,.49,.32),smoothstep(.18,.68,grain));
+  gl_FragColor=vec4(stone,1.);
+ }`)));
+const grove=pool(st,merge([trim(0,.58,0,.12,1.15,.12,'#57372c'),
+  [L.ball(0,1.3,0,.45,1.05,.42),'#2c5635'],[L.ball(.08,1.82,0,.31,.86,.32),'#386637']]),L.solid(st),100);
+const well=pool(st,merge([
+  [new THREE.CylinderGeometry(.47,.5,.62,16).translate(0,.3,0),'#a99783'],
+  [new THREE.TorusGeometry(.45,.072,8,24).rotateX(Math.PI/2).translate(0,.62,0),'#d9bd99'],
+  [new THREE.CylinderGeometry(.37,.37,.03,16).translate(0,.619,0),'#263b42'],
+  ...[-1,1].map(j=>trim(.4*j,.99,0,.07,.91,.07,'#684431')),
+  [new THREE.ConeGeometry(.87,.51,4).rotateY(.7854).translate(0,1.57,0),'#873e30']
+]),L.solid(st),1);
+const wx=lane(18)+.73;
+well.put(wx,H(wx,-18),-18,.3); well.flush();
+for(const side of [-1,1]){
+  for(let i=0;i<8;i++){
+    const d=11.8+i*3.04+(side===1?.75:0), x=lane(d)+side*(2.22+1.35*plaza(d)+rnd()*.53);
+    for(let row=0;row<4;row++){
+      const hx=x+side*row*3.24, hz=-d+(rnd()-.5)*.72;
+      if(Math.abs(hx)>d*.82)continue;
+      if(row>0&&rnd()<.40){
+        grove.put(hx,H(hx,hz)-.12,hz,0,0,0,.58+rnd()*.6);continue;
+      }
+      const type=(i+row*3+(side>0?1:0))%4;
+      const k=.82+.19*rnd(), width=k*(type===3?1.34:type===1?.88:1.06);
+      village.push({x:hx,y:H(hx,hz)-.04,z:hz,yaw:-side*(.25+.53*rnd()),type,k,width,
+        roof:ROOFS[type],on:false,lit:0,next:0});
+      blob.value.set(hx,hz+.15,1.25*width,1.05);shade(st.rtMask);
+      if(i%2===0)grove.put(hx+.94*side,H(hx+.94*side,hz-1.24),hz-1.24,0,0,0,.7+rnd()*.52);
+    }
+  }
+}
+grove.flush();
 const visible = () => village.filter(h => Math.abs(st.toScreen(h.x, h.y, h.z)[0]) < .97);
 
 /* sky lanterns */
-const paper = pool(st, new THREE.CylinderGeometry(.24, .17, .52, 12, 1, true), st.mat(`varying vec3 vP2,vN2; void main(){ vP2=position; vN2=normalize(mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
-  `varying vec3 vP2,vN2; void main(){ float t=vP2.y/.52+.5; gl_FragColor=vec4(mix(vec3(2.1,1.15,.36),vec3(1.05,.36,.12),smoothstep(.05,1.,t))*(.75+.35*abs(vN2.z)),1.); }`, {}, { raw: true, side: THREE.DoubleSide }), 90);
+const paper = pool(st, new THREE.LatheGeometry([[.12,-.26],[.15,-.23],[.21,-.15],[.23,.06],[.203,.205],[.155,.26],[0,.26]].map(([r,y])=>new THREE.Vector2(r,y)),16), st.mat(`varying vec3 vP2,vN2; void main(){ vP2=position; vN2=normalize(mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }`,
+  `varying vec3 vP2,vN2; void main(){ float t=vP2.y/.52+.5;
+  float ribs=.94+.06*cos(atan(vP2.z,vP2.x)*8.);
+  float paper=mix(.24,ribs,smoothstep(.04,.08,t)*(1.-smoothstep(.92,.97,t)));
+  gl_FragColor=vec4(paper*mix(vec3(2.1,1.15,.36),vec3(1.05,.176,.042),smoothstep(.05,1.,t))*(.75+.35*abs(vN2.z)),1.); }`, {}, { raw: true, side: THREE.DoubleSide }), 90);
 const lanterns = [];
-const release = h => { if (lanterns.length < 88) lanterns.push({ x: h.x + (rnd() - .5) * .5, y: h.y + 1.7, z: h.z + .4, s: 0, v: .45 + rnd() * .3, ph: rnd() * 6, k: .85 + rnd() * .4 }); };
+const release = h => { if (lanterns.length < 88) lanterns.push({ x: h.x + (rnd() - .5) * .5, y: h.y + (h.type===2?2.47:1.77), z: h.z + .4, s: 0, v: .45 + rnd() * .3, ph: rnd() * 6, k: .85 + rnd() * .4 }); };
 
 /* the ribbon of light */
 const N = 90, pts = [], ribGeo = new THREE.BufferGeometry(), rp = new Float32Array(N * 2 * 3), ra = new Float32Array(N * 2 * 2), ix = [];
@@ -74,13 +161,13 @@ const g = L.gesture({
   down() { pts.length = 0; }, up() {},
   auto(g) { if (all) return reset(); const dark = visible().filter(h => !h.on).sort((a, b) => Math.hypot(a.x, a.z + 20) - Math.hypot(b.x, b.z + 20)).slice(0, 6).sort((a, b) => a.z - b.z); g.play([[sun.value.x / TAN_V / st.aspect, sun.value.y / TAN_V], ...dark.map(h => st.toScreen(h.x, h.y + .5, h.z))], 2.6); },
 });
-const reset = () => { all = false; set = 0; for (const h of village) h.on = false; L.say('Kéo một vệt nắng xuống làng', 8); };
+const reset = () => { lanterns.length=0; pts.length=0; all = false; set = 0; for (const h of village) h.on = false; L.say('Kéo một vệt nắng xuống làng', 8); };
 L.button('Làm lại', reset);
 const step = dt => {
   for (const p of pts) p.age += dt; while (pts.length && pts[0].age > 1.5) pts.shift();
   if (g.on) {
     const e = pts.at(-1); if (!e || Math.hypot((g.sx - e.x) * st.aspect, g.sy - e.y) > .018) { pts.push({ x: g.sx, y: g.sy, age: 0 }); if (pts.length > N) pts.shift(); }
-    for (const h of village) if (!h.on) { const [x, y] = st.toScreen(h.x, h.y + .55 * h.k, h.z); if (Math.hypot((x - g.sx) * st.aspect, y - g.sy) * TAN_V < .8 / -h.z + .012) { h.on = true; h.next = 1 + rnd() * 1.5; sp.burst(16, h.x, h.y + .9, h.z + .7, 1.6, { g: 1.5, life: 1, size: .13, tone: [1, .72, .3] }); } }
+    for (const h of village) if (!h.on) { const [x, y] = st.toScreen(h.x, h.y + (h.type===2?.92:.65) * h.k, h.z); if (Math.hypot((x - g.sx) * st.aspect, y - g.sy) * TAN_V < (h.type===2?1.12:.92) / -h.z + .012) { h.on = true; h.next = 1 + rnd() * 1.5; sp.burst(16, h.x, h.y + .9, h.z + .7, 1.6, { g: 1.5, life: 1, size: .13, tone: [1, .72, .3] }); } }
   }
   const seen = visible(), lit = seen.filter(h => h.on).length / Math.max(1, seen.length);
   if (!all && lit === 1 && !g.on) { all = true; for (const h of village) if (!h.on) { h.on = true; h.next = 1 + rnd() * 4; } for (const h of seen) h.next = Math.min(h.next, rnd() * 2.5); L.say('Cả làng đã lên đèn', 6); }
@@ -89,13 +176,13 @@ const step = dt => {
   for (let i = lanterns.length; i--;) { const l = lanterns[i]; l.s = Math.min(1, l.s + dt * 1.2); l.y += l.v * dt * l.s; l.x += (Math.sin(st.time * .4 + l.ph) * .18 + .07) * dt; l.z -= .12 * dt; if (l.y > CAM_Y + -l.z * .42) lanterns.splice(i, 1); }
 };
 st.run(dt => {
-  g.update(dt); step(dt); sp.update(dt); drawRibbon(); houses.reset(); panes.reset(); glow.reset(); paper.reset();
+  g.update(dt); step(dt); sp.update(dt); drawRibbon(); for(const mesh of [...houses,...panes]) mesh.reset(); glow.reset(); paper.reset();
   for (const h of village) {
-    houses.put(h.x, h.y, h.z, h.yaw, 0, 0, h.k, undefined, undefined, { lit: [...h.roof, h.lit] }); panes.put(h.x, h.y, h.z, h.yaw, 0, 0, h.k, undefined, undefined, { lit: [0, 0, 0, h.lit] });
+    houses[h.type].put(h.x, h.y, h.z, h.yaw, 0, 0, h.width, h.k, h.k, { lit: [...h.roof, h.lit] }); panes[h.type].put(h.x, h.y, h.z, h.yaw, 0, 0, h.width, h.k, h.k, { lit: [0, 0, 0, h.lit] });
     if (h.lit > .02) glow.put(h.x, h.y + .45, h.z + .9, 0, 0, 0, 1.9 * h.k, undefined, undefined, { tone: [1, .55, .2, .5 * h.lit * (.35 + .65 * night.value)] });
   }
-  for (const l of lanterns) { const w = Math.sin(st.time * .9 + l.ph) * .12; paper.put(l.x, l.y, l.z, l.ph, w, 0, l.k * l.s); glow.put(l.x, l.y, l.z + .3, 0, 0, 0, 1.25 * l.k * l.s, undefined, undefined, { tone: [1, .5, .16, .6] }); }
-  for (const m of [houses, panes, glow, paper]) m.flush();
+  for (const l of lanterns) { const w = Math.sin(st.time * .9 + l.ph) * .12; paper.put(l.x, l.y, l.z, l.ph, w, 0, l.k * l.s); glow.put(l.x, l.y, l.z + .3, 0, 0, 0, 1.02 * l.k * l.s, undefined, undefined, { tone: [1, .5, .16, .32] }); }
+  for (const m of [...houses, ...panes, glow, paper]) m.flush();
 });
 </script>
 </body>

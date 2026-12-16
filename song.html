@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <title>Sóng hoá hải âu</title>
-<meta name="claude:search" content="An interactive beach in the browser. You swipe foam up off the waves into the sky and it bursts into a flock of seagulls. Rolling turquoise surf, lacy foam washing over sand, sun glitter and soft clouds. A WebGL toy, sister to the cloud-sheep meadow.">
+<meta name="claude:search" content="An interactive beach in the browser. You lift water up off the waves into the sky and it bursts into a flock of seagulls. Rolling turquoise surf, lacy foam washing over sand, sun glitter and soft clouds. A WebGL toy, sister to the cloud-sheep meadow.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="style.css">
 <style>:root{--bg:linear-gradient(#3f8fe0,#ffe6c8 50%,#0b5f86 51%,#27b3ae 85%,#f6e3bd)}</style>
 </head>
 <body>
-<canvas id="c" tabindex="0" role="button" aria-label="Bờ biển. Nhấn Enter hoặc phím cách để hất bọt sóng lên trời thành hải âu."></canvas>
-<div id="ui"><p id="hint" role="status">Vuốt bọt sóng lên trời</p><div id="bar"></div></div>
+<canvas id="c" tabindex="0" role="button" aria-label="Bờ biển. Nhấn Enter hoặc phím cách để kéo nước biển lên trời thành hải âu."></canvas>
+<div id="ui"><p id="hint" role="status">Kéo nước biển lên trời rồi thả</p><div id="bar"></div></div>
 <script type="module">
-import * as L from './lib.js';
+import * as L from './lib.js?wings=2';
 const { THREE, clamp, smooth, mix, rnd, col, rgb, TAN_V } = L;
 const CAM_Y = 2.4, FAR_D = 20, NEAR_D = 9, H = () => 0;
 const st = L.stage({
@@ -42,19 +42,60 @@ L.ground(st, `void main(){
   float foam=smoothstep(.60,.92,cr+(l2-.5)*.35)*smoothstep(70.,20.,d)+lace*.5*smoothstep(.2,.7,cr)*smoothstep(40.,12.,d);
   float edge=8.3+.7*sin(uT*.55+p.x*.12)+1.1*(texture(uN,vec3(p.x*.05,uT*.012,.5)).r-.5), k=d-edge;
   foam+=smoothstep(.0,.12,k)*smoothstep(1.5,.1,k)*(.35+lace)+smoothstep(4.5,1.,k)*lace*.55*step(0.,k);
+  float wash=1.-smoothstep(.0,1.2,abs(k-.13));
+  float bubbles=texture(uN,vec3(p*1.35,uT*.055)).g;
+  foam+=wash*(.22+.54*smoothstep(.32,.77,bubbles));
+  float net=texture(uN,vec3(p*.24+vec2(.01,-.025)*uT,uT*.026)).g;
+  c+=vec3(.12,.24,.17)*(1.-smoothstep(.23,.38,net))*(1.-smoothstep(9.,18.,d));
   vec3 sand=mix(${col('#e9cfa0')},${col('#f6e3bd')},texture(uN,vec3(p*.6,.2)).r)*(.93+.14*texture(uN,vec3(p*3.1,.6)).r); sand*=mix(vec3(.66,.60,.55),vec3(1.),smoothstep(-.05,-1.3,k));
   c=mix(c,sand*vec3(.72,.86,.84),smoothstep(2.8,.0,k)*.75); c=mix(c,vec3(1.04,1.03,1.),clamp(foam,0.,1.)*.94);
+  sand+=vec3(.14,.19,.23)*exp(-abs(k)*2.)*(.4+lace);
   c=mix(sand,c,smoothstep(-.03,.05,k)); c=mix(c,skyc(vec2(v.x,.01)),smoothstep(60.,240.,d)*.55);
   gl_FragColor=vec4(c,1.); }`, { nx: 90, ny: 240, d0: 4, d1: 300 });
 
-const wool = L.woolly(st, 8), drops = L.sparks(st, 300, false), WHITE = rgb('#ffffff');
-const gulls = L.flyers(st, L.BIRD(), { max: 26, speed: 4.2, turn: 1.5, flap: [7, .55], size: .95, target: () => { const d = 13 + rnd() * 26; return { x: (rnd() * 2 - 1) * d * TAN_V * st.aspect * .95, y: CAM_Y + d * (-.02 + rnd() * .27), z: -d }; } });
+// A translucent lens with a moving meniscus, reflected sky and sun.
+const drops = L.sparks(st,300,false);
+const water = L.pool(st,new THREE.SphereGeometry(1,48,32),st.mat(`
+  attribute float phase; varying vec3 vP,vLocal;
+  void main(){
+    vec3 p=position;
+    float t=uT*3.+phase;
+    p*=1.+.044*sin(5.*p.y+t)*cos(p.x*4.-t)+.025*sin(p.z*6.+t);
+    p.xz*=1.+.16*p.y;
+    p.y-=.30*pow(max(-p.y,0.),7.)*(.5+.5*sin(t));
+    vLocal=p; vP=(instanceMatrix*vec4(p,1.)).xyz;
+    gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
+  }`,`varying vec3 vP,vLocal;
+  void main(){
+    vec3 n=normalize(cross(dFdx(vP),dFdy(vP))), v=normalize(vP-vec3(0.,CAMY,0.));
+    vec3 r=reflect(v,n);
+    float edge=pow(1.-clamp(dot(n,-v),0.,1.),1.6);
+    float band=smoothstep(-.1,.17,r.y);
+    vec3 c=mix(vec3(.008,.19,.36),vec3(.10,.73,.89),band);
+    c+=vec3(.22,.69,.81)*pow(max(0.,-n.y),3.);
+    c=mix(c,vec3(.73,.99,1.),edge);
+    float sun=max(0.,dot(r,normalize(vec3(.45,.78,.45))));
+    c+=vec3(1.6)*pow(sun,65.)+vec3(.38,.65,.76)*pow(sun,8.);
+    gl_FragColor=vec4(c,.62+.36*edge);
+  }`,{}, {transparent:true,depthWrite:false}),8,{phase:1});
+const sail=(x,y,tip,top,color)=>{
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute([x,y,0,tip,y+.08,0,x,top,0],3));
+  g.computeVertexNormals(); return [g,color];
+};
+const boat=L.pool(st,L.merge([
+  [L.ball(0,0,0,1.38,.24,.37),'#613d34'],
+  [new THREE.CylinderGeometry(.023,.032,3,6).translate(0,1.5,0),'#714f41'],
+  sail(-.06,.34,-1.14,2.89,'#fff2d4'),sail(.06,.33,1.03,2.41,'#cf6941')
+]),L.solid(st),2);
+boat.material.side=THREE.DoubleSide;
+const gulls = L.flyers(st, L.BIRD(), { max: 26, speed: 4.2, turn: 1.5, flap: [7, .55], size: 1.07, target: () => { const d = 13 + rnd() * 26; return { x: (rnd() * 2 - 1) * d * TAN_V * st.aspect * .95, y: CAM_Y + d * (-.02 + rnd() * .27), z: -d }; } });
 for (let i = 0; i < 3; i++) gulls.spawn({ x: (i - 1) * 3, y: 5 + i, z: -26 - i * 3 });
 
-const tufts = [];
+const globes = [];
 const g = L.gesture({
-  can: (x, y) => { if (y > -.04) return false; const d = CAM_Y / (-y * TAN_V); return d > 8.6 && d < 60; },
-  down(g) { g.y0 = g.ny; g.pull = 0; tufts.push(g.s = { state: 'drag', grow: 0, seed: rnd() * 9, size: 1.2, x: 0, y: 0, z: -20, vy: 0, age: 0 }); },
+  can: (x, y) => { if (y > -.04) return false; const d = CAM_Y / (-y * TAN_V); return d > 7.8 && d < 90; },
+  down(g) { g.y0 = g.ny; g.pull = 0; globes.push(g.s = { state: 'drag', grow: 0, seed: rnd() * 9, size: 1.2, x: 0, y: 0, z: -20, vy: 0, age: 0 }); },
   up(g) { const s = g.s; s.age = 0; if (s.y > 2 && g.pull > .12) { s.state = 'burst'; s.n = 3 + Math.min(4, Math.round(Math.max(0, g.pull) * 3)); L.hint.classList.add('off'); } else { s.state = 'fall'; s.vy = 0; } },
   auto(g) { const x = (Math.random() - .5) * 1.1; g.play([[x, -.3], [x + (Math.random() - .5) * .5, .35 + Math.random() * .35]], 1.1); },
 });
@@ -63,21 +104,25 @@ const step = dt => {
     const s = g.s, t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D, -9); g.pull = Math.max(g.pull, g.sy - g.y0);
     Object.assign(s, { x: t.x, y: t.y + .35, z: t.z, grow: smooth(.01, .3, g.pull + .08) });
     s.q = clamp(Math.abs(g.vy) * .06, 0, .25);
-    if (rnd() < dt * 50 * s.grow) drops.spawn({ x: s.x + (rnd() - .5) * .9, y: s.y - .3, z: s.z + .2, vx: (rnd() - .5) * .6, vy: -.3, g: 5, life: .9, size: .07, tone: [1, 1, 1] });
+    if (rnd() < dt * 50 * s.grow) drops.spawn({ x: s.x + (rnd() - .5) * .9, y: s.y - .3, z: s.z + .2, vx: (rnd() - .5) * .6, vy: -.3, g: 5, life: .9, size: .12, tone: [.22,.81,1.] });
   }
-  for (let i = tufts.length; i--;) {
-    const s = tufts[i]; if (s.state === 'drag') continue; s.age += dt; s.q = (s.q || 0) * Math.exp(-dt * 6);
+  for (let i = globes.length; i--;) {
+    const s = globes[i]; if (s.state === 'drag') continue; s.age += dt; s.q = (s.q || 0) * Math.exp(-dt * 6);
     if (s.state === 'burst') {
       s.y += dt * 1.2; s.grow = Math.max(0, 1 - s.age / .5) * (1 + s.age); while (s.n && s.age > .1 + (6 - s.n) * .05) { s.n--; gulls.spawn({ x: s.x + (rnd() - .5) * .8, y: s.y + (rnd() - .5) * .5, z: s.z, vx: (rnd() - .5) * 9, vy: 2 + rnd() * 3, yaw: rnd() * 6 }); }
-      if (!s.pop && s.age > .08) { s.pop = true; drops.burst(40, s.x, s.y, s.z, 2.4, { g: 4, life: 1, size: .1, tone: [1, 1, 1] }); }
-      if (s.age > .55) tufts.splice(i, 1);
-    } else { s.vy -= 10 * dt; s.y += s.vy * dt; if (s.y < .1) { drops.burst(30, s.x, .2, s.z, 2.2, { g: 7, life: .8, size: .1, tone: [1, 1, 1] }); tufts.splice(i, 1); } }
+      if (!s.pop && s.age > .08) { s.pop = true; drops.burst(40, s.x, s.y, s.z, 2.4, { g: 4, life: 1, size: .1, tone: [.22,.81,1.] }); }
+      if (s.age > .55) globes.splice(i, 1);
+    } else { s.vy -= 10 * dt; s.y += s.vy * dt; if (s.y < .1) { drops.burst(30, s.x, .2, s.z, 2.2, { g: 7, life: .8, size: .1, tone: [.22,.81,1.] }); globes.splice(i, 1); } }
   }
 };
 st.run(dt => {
-  g.update(dt); step(dt); drops.update(dt); gulls.update(dt); wool.reset();
-  for (const s of tufts) { const k = s.size * s.grow, q = s.q || 0; wool.put(s.x, s.y, s.z, st.time * .4, 0, k * .62 * (1 - q * .5), k * .62 * (1 + q), k * .62, { morph: 0, seed: s.seed, size: k, grow: s.grow, coat: WHITE, lift: s.y }); }
-  wool.flush();
+  g.update(dt); step(dt); drops.update(dt); gulls.update(dt); water.reset(); boat.reset();
+  for(const [x,d,k] of [[-.61,43,1],[.75,62,.78]]){
+    boat.put(x*d*TAN_V*st.aspect,.39+.16*Math.sin(st.time+d),-d,.18,.05*Math.sin(st.time*1.4+d),0,k);
+  }
+  boat.flush();
+  for (const s of globes) { const k = s.size * s.grow, q = s.q || 0; water.put(s.x,s.y,s.z,0,0,0,k*.62*(1-q*.5),k*.62*(1+q),k*.62,{phase:[s.seed]}); }
+  water.flush();
 });
 </script>
 </body>

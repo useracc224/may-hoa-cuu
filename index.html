@@ -114,22 +114,42 @@ L.hills(st, 110, 165, u => .1 - .012 * smooth(-.4, .2, u) + .03 * smooth(.3, .7,
 L.ground(st, `void main(){ float m=texture2D(uMask,maskUv(vP.xz)).r; gl_FragColor=vec4(mix(${col('#16300f')},${col('#2c5a1c')},texture(uN,vec3(vP.xz*.3,.1)).r)*(1.-.6*min(m,1.)),1.); }`);
 L.grass(st, { root: '#0e1f0a', mid: '#386c1c', tipA: '#669c26', tipB: '#bccb4a', glint: '#ffe08a', far: 215000 });
 
+// Weathered split rails follow the contours along the far pasture.
+const rail=L.pool(st,merge([
+  [new THREE.BoxGeometry(.11,1.04,.12).translate(-.78,.45,0),'#836343'],
+  ...[.46,.78].map(y=>[new THREE.BoxGeometry(1.63,.09,.074).translate(0,y,0),'#ba945e'])
+]),L.solid(st),24);
+for(const side of [-1,1]) for(let i=0;i<10;i++){
+  const x=side*(3.5+1.56*i),z=-30+side*x*.26;
+  const slope=(H(x+.78,z+side*.203)-H(x-.78,z-side*.203))/1.56;
+  rail.put(x,H(x,z),z,-side*.254,Math.atan(slope),0,1.035,1,1);
+}
+rail.flush();
+
 /* ---------- daisies, and the coloured flowers that rain brings ---------- */
-L.scatter(st, L.quad, 21000 * (small ? .7 : 1) | 0, 3.1, 36, .95, st.mat(`${PLACE} varying vec2 vQ; varying float vS; varying vec3 vC;
+L.scatter(st, L.quad, 21000 * (small ? .7 : 1) | 0, 3.1, 36, .95, st.mat(`${PLACE} varying vec2 vQ; varying float vS,vFar; varying vec3 vC;
 void main(){
   float press,shade,pt; vec3 b=place(press,shade,pt); float d=a.y;
-  float band=exp(-pow((d-12.)/4.5,2.))*.07, near=1.-smoothstep(5.,8.5,d);
+  float band=exp(-pow(abs(d-12.)/4.5,2.))*.07, near=1.-smoothstep(5.,8.5,d);
   float on=step(mix(texture(uN,vec3(b.xz*.09,.15)).g*.55+a.z*.45,a.z,near),mix(.35+band,.045,near));
   float wet=texture2D(uGrow,maskUv(b.xz)).r, fresh=(1.-on)*smoothstep(a.w*.7,a.w*.7+.3,wet)*step(a.z,.85);
   float r=((.016+.014*a.w+d*.0007+.016*near)*on+(.026+.016*a.w+d*.0011)*fresh)*(1.-press);
   float h=fract(a.w*7.13+a.z*3.7); vC=h<.3?${col('#ff6fa8')}:h<.55?${col('#ffd23c')}:h<.8?${col('#b77bff')}:${col('#ff7a4d')}; vC=mix(vec3(1.2,1.13,1.),vC*1.25,fresh);
-  vec2 w=wind(b.xz)+ring(b.xz); b.y+=mix(.26,.46,a.w)*mix(.8,1.2,pt)+near*.1; b.xz+=w*.3;
+  vec2 w=wind(b.xz)+ring(b.xz); b.y+=mix(.26,.46,a.w)*mix(.8,1.2,pt)+near*.1; vFar=smoothstep(10.,30.,d);
+  b.xz+=w*mix(.30,.13,vFar);
+  r*=1.12+.68*vFar;
   b+=vec3(position.x*r,position.y*r*mix(.6,.95,a.z),position.y*r*.4);
-  vQ=position.xy; vS=shade; gl_Position=projectionMatrix*viewMatrix*vec4(b,1.);
-}`, `varying vec2 vQ; varying float vS; varying vec3 vC;
-void main(){ float r=length(vQ),g=atan(vQ.y,vQ.x); if(r>.72+.28*cos(g*7.)) discard;
-  vec3 c=mix(${col('#f5c437')},mix(vC*vec3(.6,.63,.78),vC,smoothstep(-.7,.6,vQ.y-vQ.x*.5)),smoothstep(.22,.34,r));
-  gl_FragColor=vec4(c*(1.-.6*vS),1.); }`, {}, { side: THREE.DoubleSide }));
+  vQ=position.xy; vS=clamp(shade,0.,1.); gl_Position=projectionMatrix*viewMatrix*vec4(b,1.);
+}`, `varying vec2 vQ; varying float vS,vFar; varying vec3 vC;
+void main(){ float r=length(vQ),g=atan(vQ.y,vQ.x); 
+  // Fade petals before they become smaller than a pixel.
+  float pixel=length(fwidth(vQ))*.5, soft=max(vFar,smoothstep(.16,.65,pixel));
+  float edge=.65+.22*cos(g*7.), aa=clamp(pixel,.035,.36);
+  float petals=1.-smoothstep(edge-aa,edge+aa,r);
+  float haze=exp(-4.*r*r)*(1.-smoothstep(.8,1.,r));
+  float opacity=mix(petals,haze*mix(.88,.43,vFar),soft);
+  vec3 c=mix(${col('#f5c437')},mix(vC*vec3(.6,.63,.78),vC,smoothstep(-.7,.6,vQ.y+vQ.x*.5)),mix(smoothstep(.19,.3+aa,r),1.,soft));
+  gl_FragColor=vec4(c*(1.-.6*vS),opacity); }`, {}, { transparent: true, depthWrite: false }));
 
 /* ---------- rain over the whole view ---------- */
 const rain = { value: 0 };
@@ -150,14 +170,33 @@ const relief = st.pass(`void main(){ vec2 p=vec2((vUv.x-.5)*64.,-vUv.y*44.); flo
   float s=smoothstep(.46,.18,dot(n,SUN))*.25+smoothstep(.50,.28,roll)*.50+smoothstep(.58,.76,drift)*.40+smoothstep(.05,-.65,side)*.22; float lit=smoothstep(-.25,.7,side)*.75+smoothstep(10.,5.,-p.y)*.25; // below zero = extra warm light
   gl_FragColor=vec4((min(s,.72)-lit*(1.-.6*uTod.y))*(1.-uGloom*.8),0.,0.,1.); }`, {}, { transparent: true, blending: THREE.AdditiveBlending });
 st.before.push(() => relief(st.rtMask));
-const face = [[ball(.16, .045, .1, .022, .026, .02), '#0c0909'], [ball(.16, .045, -.1, .022, .026, .02), '#0c0909']];
-const sheepHead = [[ball(.13, -.03, 0, .2, .135, .125, -.42), DARK], [ball(-.01, .03, .17, .05, .035, .11, 0, .35), DARK], [ball(-.01, .03, -.17, .05, .035, .11, 0, -.35), DARK], ...face];
+const sheepHead = [
+  [ball(.09, .005, 0, .184, .162, .157, -.32), DARK],
+  [ball(.235, -.082, 0, .128, .092, .114, -.35), '#75544a'],
+  [ball(.343, -.081, 0, .032, .026, .053), '#251c20'],
+];
+for (const side of [-1, 1]) {
+  sheepHead.push(
+    [ball(-.025, .025, side*.195, .069, .045, .137, 0, -.32*side), DARK],
+    [ball(.012, .039, side*.22, .037, .026, .094, 0, -.32*side), '#bf8071'],
+    [ball(.176, .03, side*.132, .032, .038, .025), '#17131a'],
+    [ball(.19, .044, side*.151, .009, .01, .008), '#fff6de']
+  );
+}
 const heads = pool(st, merge(sheepHead), body, MAX + 16);
 const capMat = new THREE.ShaderMaterial({ uniforms: body.uniforms, vertexShader: body.vertexShader.replace('vec3 color', 'vec3 coat').replace('vC=color', 'vC=coat*.78'), fragmentShader: body.fragmentShader }); // the woolly cap matches the fleece
-const caps = pool(st, ball(-.02, .09, 0, .15, .13, .145), capMat, MAX + 16, { coat: 3 });
-const legGeo = (x, z, r, l, c) => merge([[-x, z], [-x, -z], [x, z], [x, -z]].map(([a, b]) => [new THREE.CylinderGeometry(r, r * .8, l, 7).translate(a, -l / 2, b), c]));
-const legs = pool(st, legGeo(.34, .2, .06, .5, DARK), body, MAX + 16);
-const parts = [heads, caps, legs];
+const curls = [[-.036,.112,0,.133],[.059,.15,0,.089],[.012,.126,.092,.077],[.012,.126,-.092,.077]];
+const caps = pool(st, merge(curls.map(([x,y,z,r]) => [ball(x,y,z,r,r*.91,r),'#ffffff'])), capMat, MAX + 16, { coat: 3 });
+const legs = [-1,1].map(side => {
+  const pair = [];
+  for (const end of [-1,1]) {
+    const x=.34*end, z=.2*side*end;
+    pair.push([new THREE.CylinderGeometry(.078,.05,.37,9).translate(x,-.185,z),DARK],
+      [ball(x+.014,-.365,z,.074,.053,.061),'#2a2022']);
+  }
+  return pool(st, merge(pair), body, MAX + 16);
+});
+const parts = [heads, caps, ...legs];
 const FLEECE = rgb('#fff1e0').map(v => v * 1.16), GREY = [.30, .32, .37], coatOf = dark => FLEECE.map((v, i) => mix(v, v * v * GREY[i], dark)); // the cloud shader greys the same way
 const fly = { value: 0 }; L.fireflies(st, small ? 90 : 170, fly);
 
@@ -376,7 +415,10 @@ const pose = () => {
     const graze = Math.max(s.nap * .8, smooth(.1, .7, Math.sin(t * .33 + s.seed * 7)) * (1 - walk) * (1 - care) * (s.state === 'idle' ? 1 : 0)), hs = k * clamp((m - .25) / .75, 0, 1.25) * 1.12;
     const hx = (.74 + .05 * graze) * k * m, hy = (.2 - .36 * graze) * k + Math.sin(pitch) * hx;
     if (hs > .01) for (const part of [heads, caps]) part.put(s.x + Math.cos(s.yaw) * hx, cy + hy, s.z - Math.sin(s.yaw) * hx, s.yaw + care * Math.sin(t * 3.2 + s.seed) * .16, -.15 - graze * .75 + care * .38 + Math.sin(t * 1.1 + s.seed * 3) * .05, care * Math.sin(t * 2.3) * .22, hs, hs, hs, part === caps && { coat });
-    if (m > .05) legs.put(s.x, cy - .28 * k, s.z, s.yaw, pitch, 0, k * clamp(m) * (1 - s.nap * .4));
+    if (m > .05) {
+      const stride = walk * Math.sin(t * gait + s.seed) * (s.run ? .33 : .15);
+      for (let i=0; i<2; i++) legs[i].put(s.x, cy - .18*k, s.z, s.yaw, pitch + (i ? stride : -stride), 0, k * clamp(m) * (1 - s.nap * .4));
+    }
   }
   wool.flush(); parts.forEach(p => p.flush());
 };

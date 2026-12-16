@@ -11,7 +11,7 @@ renderer.autoClear = false;
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the final pass encodes sRGB itself
 
 /* ---------- scene menu ---------- */
-const SCENES = [['index.html', 'Mây hoá cừu'], ['trang.html', 'Trăng xuống hồ'], ['song.html', 'Sóng hoá hải âu'], ['tuyet.html', 'Tuyết hoá gấu'], ['la.html', 'Lá hoá bướm'], ['nang.html', 'Nắng thắp đèn']];
+const SCENES = [['index.html', 'Mây hoá cừu'], ['trang.html', 'Sao xuống hồ'], ['song.html', 'Sóng hoá hải âu'], ['tuyet.html', 'Tuyết hoá gấu'], ['la.html', 'Lá hoá bướm'], ['nang.html', 'Nắng thắp đèn']];
 {
   const here = location.pathname.split('/').pop() || 'index.html', d = document.createElement('details');
   d.innerHTML = '<summary>Cảnh khác</summary><nav aria-label="Các cảnh">' + SCENES.map(([f, t]) => `<a href="${f}"${f === here || f === here + '.html' ? ' aria-current="page"' : ''}>${t}</a>`).join('') + '</nav>';
@@ -262,6 +262,9 @@ export const grass = (st, { root = '#07170c', mid = '#23501f', tipA = '#3f7a2a',
 void main(){
   float press,shade,pt; vec3 b=place(press,shade,pt); float d=a.y,t=position.y;
   float h=mix(.2,.44,a.z)*mix(.75,1.25,pt)*(1.-.5*press), ang=a.w*6.2832;
+  #ifdef VILLAGE_PATH
+  h*=smoothstep(-.1,.07,abs(b.x-lane(d))-pathWidth(d));
+  #endif
   vec2 side=vec2(cos(ang),sin(ang)); side=normalize(side+vec2(sign(side.x)*.9,0.));
   vec2 w=wind(b.xz)+ring(b.xz)*1.1, lean=(vec2(-side.y,side.x)*(a.z-.3)*1.25+w)*h;
   vec3 p=b; p.xz+=side*position.x*(.007+d*.00105)*(1.-t*.55)+lean*t*t; p.y+=h*t*(1.-.22*t*dot(w,w)*3.);
@@ -331,15 +334,52 @@ const wingGeo = (body, wings) => { // wings: rows of [z, xFront, xBack, colour],
   const o = new THREE.BufferGeometry(); [['position', P, 3], ['normal', N, 3], ['color', C, 3], ['wing', W, 1]].forEach(([k, v, n]) => o.setAttribute(k, new THREE.Float32BufferAttribute(v, n))); return o;
 };
 const WHITE = '#ffffff', GREY = '#c9d0dc';
-export const BIRD = () => wingGeo([[ball(0, 0, 0, .42, .12, .12), WHITE], [ball(.4, .06, 0, .13, .1, .095), WHITE], [ball(.56, .04, 0, .09, .025, .03), '#f0a83a'], [ball(-.46, .01, 0, .18, .025, .09), WHITE]],
-  [[[.05, .2, -.18, WHITE], [.45, .3, -.14, GREY], [.8, .2, -.14, GREY], [1.15, -.08, -.22, '#3c4150']]]);
-export const BUTTERFLY = () => wingGeo([[ball(0, 0, 0, .34, .05, .05), '#2a1d1a']],
-  [[[.02, .2, -.02, WHITE], [.3, .5, -.02, WHITE], [.62, .62, .05, WHITE], [.78, .5, .22, '#3a2622']], [[.02, .02, -.25, WHITE], [.28, .02, -.5, WHITE], [.5, -.08, -.46, WHITE], [.62, -.2, -.36, '#3a2622']]]);
-export const flyers = (st, geo, { max, speed, turn = 2, target, flap = [9, .55], size = 1, sway = 0, lit = 1 }) => {
-  const mesh = pool(st, geo, st.mat(`attribute vec3 color,tint; attribute float wing; attribute vec4 fl; varying vec3 vC,vN2;
-void main(){ vec3 p=position; float s=abs(p.z), th=wing*fl.z*(sin(uT*fl.y+fl.x-s*.7)+.25); p=mix(p,vec3(p.x,s*sin(th),p.z*cos(th)),wing);
-  vN2=mat3(instanceMatrix)*normalize(mix(normal,vec3(0.,cos(th),-sign(p.z)*sin(th)),wing)); vC=color*tint; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(p,1.); }`,
-  `varying vec3 vC,vN2; void main(){ float l=abs(dot(normalize(vN2),SUN))*.6+.4; gl_FragColor=vec4(vC*mix(vec3(.55,.58,.78),vec3(1.1),l)*${lit.toFixed(2)},1.); }`, {}, { side: THREE.DoubleSide }), max + 12, { fl: 4, tint: 3 });
+export const BIRD = () => wingGeo([
+  [ball(0,0,0,.39,.13,.125),WHITE], [ball(.29,.055,0,.2,.106,.1,.32),WHITE],
+  [ball(.417,.116,0,.127,.111,.106),WHITE],
+  [new THREE.ConeGeometry(.043,.21,9).rotateZ(-Math.PI/2).translate(.603,.097,0),'#f7ad36'],
+  ...[-1,1].flatMap(side => [
+    [ball(.454,.14,.097*side,.021,.021,.015),'#182433'],
+    [ball(-.395,.016,.063*side,.23,.027,.083,.05,.23*side),WHITE]
+  ])
+],[[[.035,.18,-.2,WHITE],[.23,.26,-.21,GREY],[.48,.31,-.135,GREY],
+  [.66,.285,-.08,GREY],[.89,.13,-.115,'#aab7cb'],[.96,.065,-.135,'#303d52'],
+  [1.13,-.09,-.175,'#20293e'],[1.24,-.2,-.21,WHITE]]]);
+export const BUTTERFLY = () => wingGeo([
+  [ball(-.06,0,0,.32,.044,.041),'#241722'], [ball(.21,0,0,.075,.067,.066),'#231923'],
+  ...[-1,1].map(side=>[ball(.348,.04,.068*side,.153,.011,.011,.24,-side*.45),'#382430'])
+],[[[.016,.23,-.04,WHITE],[.3,.52,-.03,WHITE],[.6,.63,.05,WHITE],[.75,.58,.17,WHITE],
+  [.82,.49,.29,'#241825'],[.84,.43,.37,'#241825']],
+  [[.02,.035,-.22,WHITE],[.26,.015,-.49,WHITE],[.43,-.02,-.54,WHITE],
+  [.57,-.1,-.48,WHITE],[.66,-.2,-.39,'#241825'],[.68,-.26,-.32,'#241825']]]);
+export const flyers = (st, geo, { max, speed, turn = 2, target, flap = [9, .55], size = 1, sway = 0, lit = 1, butterfly = false }) => {
+  const mesh = pool(st, geo, st.mat(`attribute vec3 color,tint; attribute float wing; attribute vec4 fl;
+varying vec3 vC,vN2,vWing;
+void main(){
+  vec3 p=position; float s=abs(p.z), phase=uT*fl.y+fl.x;
+  vWing=vec3(p.x,s,wing);
+  float th=${butterfly ? 'fl.z*(sin(phase-s*.35)+.24)' :
+    '.13+.23*sin(s*3.5)+fl.z*mix(.06,1.,smoothstep(-.45,.45,sin(phase*.18)))*sin(phase-s*.95)'};
+  p=mix(p,vec3(p.x,s*sin(th),p.z*cos(th)),wing);
+  vN2=mat3(instanceMatrix)*normalize(mix(normal,vec3(0.,cos(th),-sign(p.z)*sin(th)),wing));
+  vC=color*tint; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(p,1.);
+}`, `varying vec3 vC,vN2,vWing;
+void main(){
+  vec3 c=vC;
+  if(vWing.z>.5){
+    vec2 q=vWing.xy;
+    ${butterfly ? `
+    float span=q.x>0.?length(q*vec2(.68,1.)):length(q*vec2(.79,1.12));
+    float vein=abs(sin(atan(q.x,q.y)*9.));
+    float ink=max(smoothstep(.68,.75,span),.48*(1.-smoothstep(.03,.22,vein)));
+    c=mix(c*1.35,vec3(.028,.014,.024),ink);
+    float dots=length(vec2((span-.76)*1.45,.1*cos(atan(q.x,q.y)*14.)));
+    c=mix(c,vec3(1.,.87,.57),1.-smoothstep(.018,.042,dots));` :
+    `c*=1.-.16*smoothstep(.48,1.,q.y)*smoothstep(.05,-.12,q.x)*(.5+.5*cos(66.*q.y+15.*q.x));`}
+  }
+  float l=abs(dot(normalize(vN2),SUN))*.6+.4;
+  gl_FragColor=vec4(c*mix(vec3(.55,.58,.78),vec3(1.1),l)*${lit.toFixed(2)},1.);
+}`, {}, { side: THREE.DoubleSide }), max + 12, { fl: 4, tint: 3 });
   const list = [];
   return {
     list,
