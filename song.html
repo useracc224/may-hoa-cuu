@@ -10,7 +10,7 @@
 </head>
 <body>
 <canvas id="c" tabindex="0" role="button" aria-label="Bờ biển. Nhấn Enter hoặc phím cách để kéo nước biển lên trời thành hải âu."></canvas>
-<div id="ui"><p id="hint" role="status">Kéo nước biển lên trời rồi thả</p><div id="bar"></div></div>
+<div id="ui"><p id="hint" role="status">Kéo nước lên để tạo hải âu · Rê trên trời để dẫn đàn</p><div id="bar"></div></div>
 <script type="module">
 import * as L from './lib.js?wings=2';
 const { THREE, clamp, smooth, mix, rnd, col, rgb, TAN_V } = L;
@@ -94,13 +94,19 @@ for (let i = 0; i < 3; i++) gulls.spawn({ x: (i - 1) * 3, y: 5 + i, z: -26 - i *
 
 const globes = [];
 const g = L.gesture({
-  can: (x, y) => { if (y > -.04) return false; const d = CAM_Y / (-y * TAN_V); return d > 7.8 && d < 90; },
-  down(g) { g.y0 = g.ny; g.pull = 0; globes.push(g.s = { state: 'drag', grow: 0, seed: rnd() * 9, size: 1.2, x: 0, y: 0, z: -20, vy: 0, age: 0 }); },
-  up(g) { const s = g.s; s.age = 0; if (s.y > 2 && g.pull > .12) { s.state = 'burst'; s.n = 3 + Math.min(4, Math.round(Math.max(0, g.pull) * 3)); L.hint.classList.add('off'); } else { s.state = 'fall'; s.vy = 0; } },
+  can: (x, y) => { if(y>.04)return 'pointer'; if (y > -.04) return false; const d = CAM_Y / (-y * TAN_V); return d > 7.8 && d < 90; },
+  down(g) { g.guide=g.ny>.04; if(g.guide)return; g.y0 = g.ny; g.pull = 0; globes.push(g.s = { state: 'drag', grow: 0, seed: rnd() * 9, size: 1.2, x: 0, y: 0, z: -20, vy: 0, age: 0 }); },
+  up(g) { if(g.guide)return; const s = g.s; s.age = 0; if (s.y > 2 && g.pull > .12) { s.state = 'burst'; s.n = 3 + Math.min(4, Math.round(Math.max(0, g.pull) * 3)); L.hint.classList.add('off'); } else { s.state = 'fall'; s.vy = 0; } },
   auto(g) { const x = (Math.random() - .5) * 1.1; g.play([[x, -.3], [x + (Math.random() - .5) * .5, .35 + Math.random() * .35]], 1.1); },
 });
 const step = dt => {
-  if (g.on) {
+  if(g.on && g.guide) for(const b of gulls.list){
+    const d=15+b.seed;
+    b.to={...st.ray(g.sx,clamp(g.sy,.08,.95),d),z:-d};
+    b.to.x+=1.5*Math.cos(b.seed*4+st.time);
+    b.wait=4;
+  }
+  if (g.on && !g.guide) {
     const s = g.s, t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D, -9); g.pull = Math.max(g.pull, g.sy - g.y0);
     Object.assign(s, { x: t.x, y: t.y + .35, z: t.z, grow: smooth(.01, .3, g.pull + .08) });
     s.q = clamp(Math.abs(g.vy) * .06, 0, .25);

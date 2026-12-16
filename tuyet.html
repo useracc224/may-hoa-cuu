@@ -10,7 +10,7 @@
 </head>
 <body>
 <canvas id="c" tabindex="0" role="button" aria-label="Sườn núi tuyết. Nhấn Enter hoặc phím cách để lăn một nắm tuyết xuống thành gấu trắng."></canvas>
-<div id="ui"><p id="hint" role="status">Đặt tay lên đỉnh dốc rồi lăn nắm tuyết xuống</p><div id="bar"></div></div>
+<div id="ui"><p id="hint" role="status">Lăn tuyết xuống dốc · Chạm gấu để nó giũ tuyết</p><div id="bar"></div></div>
 <script type="module">
 import * as L from './lib.js';
 const { THREE, clamp, smooth, mix, rnd, col, rgb, TAN_V, small, ball, merge, pool } = L;
@@ -97,9 +97,22 @@ const settle = b => {
   bears.push({ x: b.x, z: b.z, r: b.r, k: clamp(b.r * 1.02, .42, .85), morph: 0, age: 0, seed: rnd() * 9, yaw: (b.x > 0 ? Math.PI : 0) + (rnd() - .5) * .8, tx: null, wait: 2 + rnd() * 4, gone: 0, sit: 0 });
   if (bears.filter(o => !o.gone).length > MAX) bears.find(o => !o.gone).gone = .01; L.hint.classList.add('off');
 };
+function bearAt(x,y){
+  return bears.find(b=>{
+    const [u,v]=st.toScreen(b.x,H(b.x,b.z)+b.k*.84,b.z);
+    return !b.gone && b.age>2 && Math.hypot((x-u)*st.aspect,(y-v)*1.4)<1.62*b.k/(-b.z*TAN_V);
+  });
+}
 const g = L.gesture({
-  can: (x, y) => !balls.every(m => m.visible) && st.aim(x, y, H, NEAR_D, FAR_D, .3).hit,
-  down(g) { const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); rolling.push(g.b = { x: t.x, y: t.y, z: t.z, r: .16, way: 0, since: 0, lastX: t.x, lastZ: t.z, vx: 0, vz: 0, q: new THREE.Quaternion(), held: true, age: 0, m: balls.find(m => !m.visible) }); g.b.m.visible = true; },
+  can: (x, y) => bearAt(x,y)?'pointer':!balls.every(m => m.visible) && st.aim(x, y, H, NEAR_D, FAR_D, .3).hit,
+  down(g) {
+    const bear=bearAt(g.nx,g.ny);
+    if(bear && g.id!=='auto'){
+      bear.shiver=.9;bear.tx=null;bear.wait=2;
+      dust.burst(36,bear.x,H(bear.x,bear.z)+1.4*bear.k,bear.z,2.8,{g:5,life:1,size:.12,tone:[1,1,1]});
+      g.cancel();return;
+    }
+    const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); rolling.push(g.b = { x: t.x, y: t.y, z: t.z, r: .16, way: 0, since: 0, lastX: t.x, lastZ: t.z, vx: 0, vz: 0, q: new THREE.Quaternion(), held: true, age: 0, m: balls.find(m => !m.visible) }); g.b.m.visible = true; },
   up(g) { g.b.held = false; },
   auto(g) { const x = (Math.random() - .5) * .9; g.play([[x, .16], [x * .6 + (Math.random() - .5) * .5, -.05], [(Math.random() - .5) * .9, -.32 - Math.random() * .25]], 1.9); },
 });
@@ -227,7 +240,8 @@ st.run(dt=>{
   for(const s of bears){
     const k=s.k*(1-smooth(0,1,s.gone)), m=clamp(s.morph);
     const walk=s.tx!==null && m>=1?1:0;
-    const phase=st.time*4.2+s.seed, shake=Math.sin(s.age*38)*smooth(1.,1.3,s.age)*smooth(2.,1.35,s.age);
+    s.shiver=Math.max(0,(s.shiver||0)-dt);
+    const phase=st.time*4.2+s.seed, shake=2.4*Math.sin(s.shiver*27)*Math.sin(s.shiver*3.49)+Math.sin(s.age*38)*smooth(1.,1.3,s.age)*smooth(2.,1.35,s.age);
     const y=H(s.x,s.z), yaw=s.yaw+.1*shake;
     const dx=Math.cos(yaw)*k,dz=-Math.sin(yaw)*k;
     const slope=Math.atan2(H(s.x+dx,s.z+dz)-H(s.x-dx,s.z-dz),2*k);

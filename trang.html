@@ -10,7 +10,7 @@
 </head>
 <body>
 <canvas id="c" tabindex="0" role="button" aria-label="Hồ đêm trăng. Nhấn Enter hoặc phím cách để thả một nhúm sao xuống hồ thành đàn cá."></canvas>
-<div id="ui"><p id="hint" role="status">Nhấn giữ và rê trên trời để gom sao, rồi thả xuống hồ</p><div id="bar"></div></div>
+<div id="ui"><p id="hint" role="status">Gom sao thả xuống hồ · Rê trên nước để gọi cá</p><div id="bar"></div></div>
 <script type="module">
 import * as L from './lib.js';
 const { THREE, clamp, smooth, mix, rnd, col, TAN_V, small } = L;
@@ -130,13 +130,15 @@ st.onResize.push(a=>{
   pads.flush();
 });
 const g = L.gesture({
-  can: (x,y)=>s.state==='none' && y>.29 && outsideMoon(x,y),
+  can: (x,y)=>s.state==='none' && (y<-.2 ? "pointer" : y>.29 && outsideMoon(x,y)),
   down(g) {
+    g.feed=g.ny<-.2;
+    if(g.feed){g.ripple=0;return;}
     collected=0; g.hold=0; g.pull=0; g.x0=g.nx; g.y0=g.ny;
     s.state='drag';
     gather(g.nx,g.ny,.135);
   },
-  up(g) { const t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D, -9); if (collected && t.hit && g.pull > .2) { s.state = 'fall'; s.vy = 0; L.hint.classList.add('off'); } else { s.state = 'back'; s.age = 0; s.from = { ...s }; } },
+  up(g) { if(g.feed)return; const t = st.aim(g.sx, g.sy, H, NEAR_D, FAR_D, -9); if (collected && t.hit && g.pull > .2) { s.state = 'fall'; s.vy = 0; L.hint.classList.add('off'); } else { s.state = 'back'; s.age = 0; s.from = { ...s }; } },
   auto(g) { const d = 8 + Math.random() * 8; g.play([[-.78,.63],[-.45,.86],[.34,.84], [(Math.random() - .5) * 1.1, -CAM_Y / d / TAN_V]], 2.4); },
 });
 let rings = 0; const ringAt = (x, z, w) => rip.value[rings++ % 6].set(x, z, 0, w);
@@ -152,12 +154,18 @@ const step = dt => {
     s.vy -= 10 * dt; s.y += s.vy * dt;
     if (s.y < -.1) { s.state = 'none'; ringAt(s.x, s.z, 1); ringAt(s.x, s.z, .6); rip.value[(rings - 1) % 6].z = -.5; addSchool(s.x, s.z, 4+Math.round(collected*6/limit)); sp.burst(46, s.x, .05, s.z, 2.6, { g: 6, life: 1.1, size: .1, tone: [.8, .95, 1] }); }
   } else if (s.state === 'back') { const t = smooth(0, .8, s.age += dt), m = origin(); for (const k of 'xyz') s[k] = mix(s.from[k], m[k], t); if (t >= 1) { s.state = 'none'; } }
+  const food=g.on && g.feed && g.sy<-.18 && st.aim(g.sx,g.sy,H,NEAR_D,FAR_D,-9);
+  if(food && (g.ripple-=dt)<=0){
+    ringAt(food.x,food.z,.65);g.ripple=.45;
+    sp.burst(6,food.x,.16,food.z,.7,{life:.65,size:.08,g:1.6,tone:[1,.75,.32]});
+    for(const school of schools){school.to=food;school.wait=6;}
+  }
   for (let i = schools.length; i--;) {
     const c = schools[i]; if (c.gone && (c.gone += dt) > 3) { schools.splice(i, 1); continue; }
     const dx = c.to.x - c.x, dz = c.to.z - c.z; if (Math.hypot(dx, dz) < .8 || (c.wait -= dt) < 0) { c.to = spot(); c.wait = 9; }
     let da = Math.atan2(dz, dx) - c.a; da = Math.atan2(Math.sin(da), Math.cos(da)); c.a += clamp(da, -1, 1) * dt * 1.1; c.x += Math.cos(c.a) * dt * .95; c.z += Math.sin(c.a) * dt * .95;
     for (const f of c.fish) {
-      const tx = c.x + f.ox + Math.sin(st.time * .7 + f.ph * 9) * .35, tz = c.z + f.oz + Math.cos(st.time * .6 + f.ph * 7) * .3;
+      const tx = (food?food.x:c.x) + f.ox + Math.sin(st.time * .7 + f.ph * 9) * .35, tz = (food?food.z:c.z) + f.oz + Math.cos(st.time * .6 + f.ph * 7) * .3;
       f.vx += ((tx - f.x) * 2.2 - f.vx * 1.9) * dt; f.vz += ((tz - f.z) * 2.2 - f.vz * 1.9) * dt; f.x += f.vx * dt; f.z += f.vz * dt; f.s = clamp(f.s + dt * (c.gone ? -.5 : 1.4));
     }
   }

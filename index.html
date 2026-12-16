@@ -158,6 +158,11 @@ void main(){ float d=a.y; vec2 p=vec2(a.x*(d*TANV*uAspect*1.1+1.),-d); float g=H
   vec3 b=vec3(p.x,mix(top,g,f),p.y); b.x+=position.x*(.004+d*.00055)+position.y*.05+(b.y-g)*.13; b.y+=position.y*(.22+.012*d); vQ=position.xy;
   vA=smoothstep(a.w*.6,a.w*.6+.4,uRain)*smoothstep(1.,.97,f); gl_Position=projectionMatrix*viewMatrix*vec4(b,1.)*step(.01,uRain); }`,
   `varying float vA; varying vec2 vQ; void main(){ gl_FragColor=vec4(${col('#dbe6ff')},vA*.42*(1.-vQ.x*vQ.x)*smoothstep(1.,-.6,vQ.y)); }`, { uRain: rain }, { transparent: true, depthWrite: false }));
+const brush={value:new THREE.Vector2()};
+const plant=st.pass(`uniform vec2 uBrush;
+void main(){vec2 p=vec2((vUv.x-.5)*64.,-vUv.y*44.);
+gl_FragColor=vec4(1.-smoothstep(.3,1.2,length(p-uBrush)),0.,0.,1.);}`,
+{uBrush:brush},{transparent:true,blending:THREE.AdditiveBlending,depthTest:false});
 const soakD = { value: 0 }, soak = st.pass(`uniform float uRain,uD; void main(){ vec2 p=vec2((vUv.x-.5)*64.,vUv.y*44.); float n=texture(uN,vec3(p*.06,.35)).r*.6+texture(uN,vec3(p*.17,.8)).r*.4;
   gl_FragColor=vec4((.05+smoothstep(.40,.66,n))*uRain*uD*.16*smoothstep(4.,8.,p.y),0.,0.,1.); }`, { uRain: rain, uD: soakD }, { transparent: true, blending: THREE.AdditiveBlending });
 st.before.push(dt => { soakD.value = dt; if (rain.value > .02) soak(rtBloom); });
@@ -296,7 +301,7 @@ const call = (x, z, fresh) => { // the flock nearby trots to the finger, and fol
 
 /* ---------- gesture ---------- */
 const done = {}; // which tricks the visitor has found
-const TIPS = [['pet', 'Vuốt lưng một con cừu'], ['heart', 'Cừu được vuốt rồi, chạm nhẹ vào nó xem'], ['call', 'Giữ tay trên cỏ để gọi cừu lại gần'], ['dark', 'Giữ yên ngón tay trên mây để mây xám lại'], ['rain', 'Nắm mây rồi lắc qua lắc lại'], ['night', 'Nắm khoảng trời trống rồi kéo xuống']];
+const TIPS = [['pet', 'Vuốt lưng một con cừu'], ['heart', 'Cừu được vuốt rồi, chạm nhẹ vào nó xem'], ['call', 'Giữ trên cỏ để gọi cừu, rê tay để trồng hoa'], ['dark', 'Giữ yên ngón tay trên mây để mây xám lại'], ['rain', 'Nắm mây rồi lắc qua lắc lại'], ['night', 'Nắm khoảng trời trống rồi kéo xuống']];
 const found = k => { if (done[k] && k !== 'first') return; done[k] = true; if (k === 'heart') done.pet = done.pop = true; const t = TIPS.find(([n]) => !done[n]); t ? L.say(t[1], 9) : L.hint.classList.add('off'); };
 const g = L.gesture({
   can: (x, y) => sheepAt(x, y) ? 'pointer' : overCloud(x, y) || !st.aim(x, y, H, 3.5, FAR_D, 0).hit || 'default',
@@ -367,7 +372,10 @@ const step = dt => {
     cu.uA.value.copy(g.a); P.set(c.x, c.y + .5 * out, 0, 1.25 * smooth(0, .75, k)); dent.w = Math.max(dent.w, out * .9);
     if (g.turns.length >= 3) { pour(); sendBack(s, g.a); g.cancel(); found('rain'); }
   } else if (g.on && g.kind === 'sheep') { const m = Math.hypot((g.nx - g.px) * st.aspect, g.ny - g.py); g.way += m; g.px = g.nx; g.py = g.ny; if (g.way > .04) stroke(g.pet, m, dt); }
-  else if (g.on && g.kind === 'grass' && st.time - g.t0 > .25) { const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); if (t.hit) call(t.x, t.z); }
+  else if (g.on && g.kind === 'grass' && st.time - g.t0 > .25) { const t = st.aim(g.nx, g.ny, H, NEAR_D, FAR_D); if (t.hit) {
+    call(t.x, t.z);
+    brush.value.set(t.x,t.z); plant(rtBloom);
+  } }
   if (mouse.moved && !g.on) { const s = sheepAt(mouse.x, mouse.y); if (s) stroke(s, mouse.moved, dt); } mouse.moved = 0;
   if (!(g.on && g.kind === 'cloud')) { P.w = Math.max(0, P.w - dt * 4); dent.w = Math.max(0, dent.w - dt * .3); }
 
